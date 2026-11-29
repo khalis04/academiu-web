@@ -20,6 +20,7 @@ import {
     ArrowRight
 } from 'lucide-react';
 import { RankCrest, formatSeasonDuration, getSeasonDurationParts } from '../App';
+import LobbyBackground from './LobbyBackground';
 
 export default function DashboardOverview({
     user,
@@ -87,33 +88,23 @@ export default function DashboardOverview({
     const visibleWeakTopics = stats.uniqueWeakTopics.slice(0, MAX_WEAK_CHIPS);
     const extraWeakCount = Math.max(0, stats.uniqueWeakTopics.length - MAX_WEAK_CHIPS);
 
-    const lobbyBgStyle = {
-        backgroundColor: '#0E2452',
-        backgroundImage:
-            'linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%), ' +
-            'linear-gradient(-45deg, rgba(255,255,255,0.03) 25%, transparent 25%), ' +
-            'linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.03) 75%), ' +
-            'linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.03) 75%), ' +
-            'radial-gradient(circle at 50% 45%, #1B4291 0%, #09183B 80%)',
-        backgroundSize: '44px 44px, 44px 44px, 44px 44px, 44px 44px, 100% 100%',
-        backgroundPosition: '0 0, 0 22px, 22px -22px, -22px 0, 0 0'
-    };
-
     const frameClass =
-        'rounded-xl bg-[#0B1C40]/95 border border-[#D8B878]/45 border-b-[3px] border-b-[#050D21] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_6px_14px_rgba(3,9,24,0.45)] overflow-hidden';
+        'rounded-xl bg-[#0B1C40]/45 backdrop-blur-sm border border-[#D8B878]/45 border-b-[3px] border-b-[#050D21]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_6px_14px_rgba(3,9,24,0.35)] overflow-hidden';
 
     const frameHeaderClass =
-        'px-3 py-1.5 bg-gradient-to-b from-[#173678] to-[#102759] border-b border-[#D8B878]/30 flex items-center justify-between shrink-0';
+        'px-3 py-1.5 bg-gradient-to-b from-[#173678]/60 to-[#102759]/55 border-b border-[#D8B878]/30 flex items-center justify-between shrink-0';
 
     return (
-        <div
-            style={lobbyBgStyle}
-            className="game-fit w-full h-full rounded-2xl border-2 border-[#D8B878]/55 p-2.5 sm:p-3 flex flex-col gap-2.5 overflow-hidden relative text-[#FAF6EE]"
-        >
+        <div className="game-fit w-full h-full rounded-2xl border-2 border-[#D8B878]/55 p-2.5 sm:p-3 flex flex-col gap-2.5 overflow-hidden relative text-[#FAF6EE] bg-[#0E2452]">
+            {/* Looping Live Video Background */}
+            <LobbyBackground imageSrc="/lobby-bg.jpg" />
+
             {/* ============================================================
           ROW 1 (12 COLS): PLAYER PROFILE & SEASON HEADER FRAME
          ============================================================ */}
-            <div className={`${frameClass} px-3.5 py-2 flex items-center justify-between gap-3 shrink-0`}>
+            <div
+                className={`relative z-10 ${frameClass} px-3.5 py-2 flex items-center justify-between gap-3 shrink-0`}
+            >
                 <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-lg bg-[#07122B] border border-[#D8B878]/70 flex items-center justify-center shrink-0">
                         <User className="w-5 h-5 text-[#F5D78E]" />
@@ -224,7 +215,7 @@ export default function DashboardOverview({
             {/* ============================================================
           ROW 2 (3 + 6 + 3 COLS): SIDE FRAMES + OPEN FRAMELESS CENTER CREST
          ============================================================ */}
-            <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5 overflow-hidden">
+            <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5 overflow-hidden">
                 {/* ---------- LEFT COLUMN (3 COLS): RANK PROGRESS + QUICK ACCESS ---------- */}
                 <div className="lg:col-span-3 flex flex-col gap-2.5 min-h-0 overflow-hidden">
                     {/* Frame A: Next Rank Progress */}
@@ -291,7 +282,7 @@ export default function DashboardOverview({
                             <button
                                 type="button"
                                 onClick={() => onNavigate('registration')}
-                                className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82] to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
+                                className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82]/60 to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
                             >
                                 <div className="flex items-center gap-2.5 min-w-0">
                                     <FolderPlus className="w-4 h-4 text-[#F5D78E] shrink-0" />
@@ -310,7 +301,7 @@ export default function DashboardOverview({
                             <button
                                 type="button"
                                 onClick={() => onNavigate('records')}
-                                className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82] to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
+                                className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82]/60 to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
                             >
                                 <div className="flex items-center gap-2.5 min-w-0">
                                     <Database className="w-4 h-4 text-sky-300 shrink-0" />
@@ -344,7 +335,7 @@ export default function DashboardOverview({
                     </button>
 
                     {/* Compact Division Plaque */}
-                    <div className="px-6 py-1.5 rounded-xl bg-gradient-to-b from-[#1A2B52] to-[#0B142B] border border-[#D8B878] border-b-[3px] border-b-[#7A5B22] shadow-lg text-center shrink-0 mt-1">
+                    <div className="px-6 py-1.5 rounded-xl bg-gradient-to-b from-[#1A2B52]/95 to-[#0B142B]/95 border border-[#D8B878] border-b-[3px] border-b-[#7A5B22] shadow-lg text-center shrink-0 mt-1">
                         <div className="text-sm sm:text-base font-black text-[#FAF6EE] tracking-wide leading-tight">
                             {currentTierName}
                         </div>
@@ -420,7 +411,7 @@ export default function DashboardOverview({
                             <button
                                 type="button"
                                 onClick={() => onNavigate('stats')}
-                                className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82] to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
+                                className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82]/60 to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
                             >
                                 <div className="flex items-center gap-2.5 min-w-0">
                                     <Trophy className="w-4 h-4 text-[#F5D78E] shrink-0" />
@@ -440,7 +431,7 @@ export default function DashboardOverview({
                                 <button
                                     type="button"
                                     onClick={onStartNewSeason}
-                                    className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82] to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
+                                    className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82]/60 to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0">
                                         <PlusCircle className="w-4 h-4 text-emerald-300 shrink-0" />
@@ -459,7 +450,7 @@ export default function DashboardOverview({
                                 <button
                                     type="button"
                                     onClick={() => onNavigate('generator')}
-                                    className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82] to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
+                                    className="flex-1 px-3 py-2 rounded-lg bg-gradient-to-b from-[#1B3C82]/60 to-[#112759] border border-[#D8B878]/35 border-b-[3px] border-b-[#06112B] hover:border-[#F5D78E] hover:brightness-110 flex items-center justify-between gap-2 text-left transition"
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0">
                                         <Swords className="w-4 h-4 text-[#F5D78E] shrink-0" />
@@ -483,14 +474,14 @@ export default function DashboardOverview({
             {/* ============================================================
           ROW 3 (3 + 6 + 3 COLS): DRILLS PLAYED | BATTLE | AVG ACCURACY
          ============================================================ */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch shrink-0">
+            <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch shrink-0">
                 {/* Bottom Left (3 cols): Drills Played */}
                 <button
                     type="button"
                     onClick={() => onNavigate('stats')}
                     className={`${frameClass} lg:col-span-3 flex flex-col text-left hover:brightness-110 transition`}
                 >
-                    <div className="px-3 py-1 bg-[#14306B] border-b border-[#D8B878]/30 text-[10px] font-black uppercase tracking-widest text-[#B8C7E4] text-center">
+                    <div className="px-3 py-1 bg-[#14306B]/95 border-b border-[#D8B878]/30 text-[10px] font-black uppercase tracking-widest text-[#B8C7E4] text-center">
                         Drills Played
                     </div>
                     <div className="px-3 py-2 flex items-center justify-center gap-3 flex-1">
@@ -526,9 +517,9 @@ export default function DashboardOverview({
                 <button
                     type="button"
                     onClick={() => onNavigate('stats')}
-                    className="lg:col-span-3 rounded-xl bg-gradient-to-b from-[#0E5440] to-[#083327] border border-emerald-400/60 border-b-[3px] border-b-[#041F17] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_6px_14px_rgba(3,9,24,0.45)] overflow-hidden flex flex-col text-left hover:brightness-110 transition"
+                    className="lg:col-span-3 rounded-xl bg-gradient-to-b from-[#0E5440]/55 to-[#083327]/50 backdrop-blur-sm border border-emerald-400/60 border-b-[3px] border-b-[#041F17]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_6px_14px_rgba(3,9,24,0.35)] overflow-hidden flex flex-col text-left hover:brightness-110 transition"
                 >
-                    <div className="px-3 py-1 bg-emerald-800/90 border-b border-emerald-300/30 text-[10px] font-black uppercase tracking-widest text-emerald-100 text-center">
+                    <div className="px-3 py-1 bg-emerald-800/60 border-b border-emerald-300/30 text-[10px] font-black uppercase tracking-widest text-emerald-100 text-center">
                         Avg Accuracy
                     </div>
                     <div className="px-3 py-2 flex items-center justify-center gap-3 flex-1">
