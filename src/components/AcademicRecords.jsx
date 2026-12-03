@@ -1,12 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import {
     Folder, FolderOpen, FolderPlus, FileText, Play, Trash2, ArrowLeft,
-    Swords, AlertTriangle, Star, Clock, CheckCircle2, Pencil, Check, X
+    Swords, AlertTriangle, Star, Clock, CheckCircle2, Pencil, Check, X, Eye
 } from 'lucide-react';
+import { getDrill } from '../api/endpoints';
 
 export default function AcademicRecords({
     registeredSubjects = [],
     matchHistory = [],
+    passTarget = 60,
     onReplayDrillFile,
     onDeleteDrillFile,
     onDeleteSubjectFolder,
@@ -16,6 +18,9 @@ export default function AcademicRecords({
     const [openFolderId, setOpenFolderId] = useState(null);
     const [editingFolderId, setEditingFolderId] = useState(null);
     const [editName, setEditName] = useState('');
+    const [reviewDetail, setReviewDetail] = useState(null);
+    const [reviewLoading, setReviewLoading] = useState(false);
+    const [reviewError, setReviewError] = useState('');
 
     const folders = useMemo(() => {
         return registeredSubjects.map((sub) => {
@@ -24,11 +29,11 @@ export default function AcademicRecords({
             );
             const avgScore =
                 files.length > 0 ? Math.round(files.reduce((sum, f) => sum + f.score, 0) / files.length) : null;
-            const weakSubtopics = Array.from(new Set(files.filter((f) => f.score < 60).map((f) => f.subtopic)));
-            const isWeakSubject = (avgScore !== null && avgScore < 60) || weakSubtopics.length > 0;
+            const weakSubtopics = Array.from(new Set(files.filter((f) => f.score < passTarget).map((f) => f.subtopic)));
+            const isWeakSubject = (avgScore !== null && avgScore < passTarget) || weakSubtopics.length > 0;
             return { ...sub, files, avgScore, weakSubtopics, isWeakSubject };
         });
-    }, [registeredSubjects, matchHistory]);
+    }, [registeredSubjects, matchHistory, passTarget]);
 
     const overallStats = useMemo(() => ({
         totalFolders: folders.length,
@@ -63,6 +68,19 @@ export default function AcademicRecords({
         if (window.confirm(`Delete "${folder.name}" and its ${folder.files.length} drill file(s)?`)) {
             if (onDeleteSubjectFolder) onDeleteSubjectFolder(folder.id);
             if (openFolderId === folder.id) setOpenFolderId(null);
+        }
+    };
+
+    const openReview = async (file) => {
+        setReviewLoading(true);
+        setReviewError('');
+        try {
+            const detail = await getDrill(file.id);
+            setReviewDetail(detail);
+        } catch (err) {
+            setReviewError(err?.detail || 'Could not load the drill review.');
+        } finally {
+            setReviewLoading(false);
         }
     };
 
@@ -131,13 +149,19 @@ export default function AcademicRecords({
                                         type="button"
                                         onClick={(e) => startEditing(activeFolder, e)}
                                         title="Rename"
+                                        aria-label="Rename folder"
                                         className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition shrink-0"
                                     >
                                         <Pencil className="w-4 h-4" />
                                     </button>
                                 </div>
                             )}
-                            <p className="text-xs text-slate-500">{activeFolder.creditHours} Credits • {activeFolder.files.length} Files</p>
+                            <p className="text-xs text-slate-500">
+                                {activeFolder.creditHours != null && activeFolder.creditHours !== ''
+                                    ? `${activeFolder.creditHours} Credits • `
+                                    : ''}
+                                {activeFolder.files.length} Files
+                            </p>
                         </div>
                     </div>
 
@@ -193,7 +217,7 @@ export default function AcademicRecords({
                         <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                         <div className="text-xs">
                             <span className="font-black text-rose-200 uppercase tracking-wide">
-                                Weak Subtopics in {activeFolder.name} (Below 60%):
+                                Weak Subtopics in {activeFolder.name} (Below {passTarget}%):
                             </span>
                             <div className="flex flex-wrap gap-1.5 mt-1.5">
                                 {activeFolder.weakSubtopics.map((topic) => (
@@ -231,7 +255,7 @@ export default function AcademicRecords({
                     ) : (
                         <div className="game-scroll flex-1 divide-y divide-slate-100">
                             {activeFolder.files.map((file) => {
-                                const passed = file.score >= 60;
+                                const passed = file.score >= passTarget;
                                 return (
                                     <div key={file.id} className="px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/80 transition">
                                         <div className="flex items-start gap-3 min-w-0">
@@ -245,7 +269,7 @@ export default function AcademicRecords({
                                                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">{file.format}</span>
                                                     {!passed && (
                                                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200">
-                                                            Weak (&lt;60%)
+                                                            Weak (&lt;{passTarget}%)
                                                         </span>
                                                     )}
                                                 </div>
@@ -271,6 +295,15 @@ export default function AcademicRecords({
                                             <div className="flex items-center gap-2">
                                                 <button
                                                     type="button"
+                                                    onClick={() => openReview(file)}
+                                                    title="Review answers"
+                                                    aria-label="Review answers"
+                                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold transition"
+                                                >
+                                                    <Eye className="w-3.5 h-3.5" /> Review
+                                                </button>
+                                                <button
+                                                    type="button"
                                                     onClick={() => onReplayDrillFile && onReplayDrillFile(file)}
                                                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
                                                 >
@@ -279,6 +312,7 @@ export default function AcademicRecords({
                                                 <button
                                                     type="button"
                                                     title="Delete File"
+                                                    aria-label="Delete file"
                                                     onClick={() => onDeleteDrillFile && onDeleteDrillFile(file.id)}
                                                     className="p-2 rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                                                 >
@@ -292,6 +326,90 @@ export default function AcademicRecords({
                         </div>
                     )}
                 </div>
+
+                {/* DRILL REVIEW MODAL (server detail) */}
+                {(reviewLoading || reviewDetail || reviewError) && (
+                    <div
+                        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+                        onClick={() => {
+                            setReviewDetail(null);
+                            setReviewError('');
+                        }}
+                    >
+                        <div
+                            className="w-full max-w-2xl rounded-2xl bg-[#0D1F44] border-2 border-[#D8B878]/70 shadow-2xl overflow-hidden max-h-[85dvh] flex flex-col"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="px-4 py-3 bg-[#09152E] border-b border-[#D8B878]/35 flex items-center justify-between shrink-0">
+                                <span className="text-sm font-black uppercase tracking-wider text-[#FAF6EE]">
+                                    Drill Review
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setReviewDetail(null);
+                                        setReviewError('');
+                                    }}
+                                    className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-[#FAF6EE]"
+                                    aria-label="Close review"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+                            <div className="game-scroll p-4 space-y-3">
+                                {reviewLoading && (
+                                    <div className="text-xs text-[#A9B8D6]">Loading review…</div>
+                                )}
+                                {reviewError && (
+                                    <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-2">
+                                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                                        <span>{reviewError}</span>
+                                    </div>
+                                )}
+                                {reviewDetail &&
+                                    (reviewDetail.questions || []).map((q, idx) => {
+                                        const attempt = (reviewDetail.attempts || []).find(
+                                            (a) => a.question_id === q.id
+                                        );
+                                        const userAnswer = attempt?.student_answer ?? '';
+                                        const isCorrect = Boolean(attempt?.is_correct);
+                                        return (
+                                            <div
+                                                key={q.id}
+                                                className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs sm:text-sm"
+                                            >
+                                                <div className="flex items-start justify-between gap-3">
+                                                    <span className="font-bold text-slate-900 leading-snug">
+                                                        Q{idx + 1}. {q.question}
+                                                    </span>
+                                                    {isCorrect ? (
+                                                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                                                    ) : (
+                                                        <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+                                                    )}
+                                                </div>
+                                                <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                                                    <span>
+                                                        Yours:{' '}
+                                                        <strong className={isCorrect ? 'text-emerald-700' : 'text-rose-600'}>
+                                                            {userAnswer || 'Blank'}
+                                                        </strong>
+                                                    </span>
+                                                    <span>
+                                                        Correct:{' '}
+                                                        <strong className="text-blue-700">{q.correctAnswer}</strong>
+                                                    </span>
+                                                </div>
+                                                <div className="text-xs text-slate-500 pt-1 border-t border-slate-200/60">
+                                                    {q.explanation}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         );
     }
@@ -393,7 +511,10 @@ export default function AcademicRecords({
                                 )}
 
                                 <p className="text-xs text-slate-500">
-                                    {folder.creditHours} Cr • {folder.avgScore !== null ? `Avg ${folder.avgScore}%` : 'No drills yet'}
+                                    {folder.creditHours != null && folder.creditHours !== ''
+                                        ? `${folder.creditHours} Cr • `
+                                        : ''}
+                                    {folder.avgScore !== null ? `Avg ${folder.avgScore}%` : 'No drills yet'}
                                 </p>
 
                                 {folder.weakSubtopics.length > 0 && (
@@ -417,6 +538,7 @@ export default function AcademicRecords({
                                     <button
                                         type="button"
                                         title="Rename"
+                                        aria-label="Rename folder"
                                         onClick={(e) => startEditing(folder, e)}
                                         className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition"
                                     >
@@ -425,6 +547,7 @@ export default function AcademicRecords({
                                     <button
                                         type="button"
                                         title="Delete"
+                                        aria-label="Delete folder"
                                         onClick={(e) => confirmDeleteFolder(folder, e)}
                                         className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                                     >

@@ -1,6 +1,4 @@
 """Shared Pydantic models. JSON is camelCase to match the frontend; Python stays snake_case."""
-from datetime import date
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
@@ -63,6 +61,9 @@ class MeResponse(CamelModel):
     tier: str
     next_tier: str | None
     progress_pct: int
+    default_format: str = "MCQ"
+    default_timer: bool = True
+    daily_reminder: bool = True
 
 
 class Tier(CamelModel):
@@ -140,33 +141,6 @@ class DrillSubmit(CamelModel):
     answers: list[DrillAnswer]
     time_spent_seconds: int = Field(ge=0)
     auto_submitted: bool = False
-
-
-class ExamResultCreate(CamelModel):
-    subject_name: str = Field(min_length=1, max_length=200)
-    score: float = Field(ge=0)
-    max_score: float = Field(gt=0)
-    exam_date: str = Field(min_length=8)
-    source: str
-
-    @field_validator("source")
-    @classmethod
-    def valid_source(cls, value: str) -> str:
-        if value not in ("previous", "system"):
-            raise ValueError("source must be previous or system")
-        return value
-
-    @field_validator("exam_date")
-    @classmethod
-    def valid_date(cls, value: str) -> str:
-        date.fromisoformat(value)
-        return value
-
-    @model_validator(mode="after")
-    def score_below_max(self) -> "ExamResultCreate":
-        if self.score > self.max_score:
-            raise ValueError("score must not be above maxScore")
-        return self
 
 
 class WeaknessRecordCreate(CamelModel):

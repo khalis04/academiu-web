@@ -80,15 +80,11 @@ def audit_payload(r: dict) -> dict:
     }
 
 
-def _wipe(db, user_id: str, delete_system_only: bool) -> None:
+def _wipe(db, user_id: str) -> None:
     db.table("practice_session").delete().eq("user_id", user_id).execute()
     db.table("subject").delete().eq("user_id", user_id).execute()
     db.table("season").delete().eq("user_id", user_id).execute()
     db.table("weakness_record").delete().eq("user_id", user_id).execute()
-    if delete_system_only:
-        db.table("exam_result").delete().eq("user_id", user_id).eq("source", "system").execute()
-    else:
-        db.table("exam_result").delete().eq("user_id", user_id).execute()
 
 
 @router.get("/users")
@@ -148,7 +144,7 @@ def reset_progress(user_id: str, admin: Annotated[dict[str, Any], Depends(requir
     target = db.table("users").select("user_id,user_email").eq("user_id", user_id).limit(1).execute().data
     if not target:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "User not found")
-    _wipe(db, user_id, delete_system_only=True)
+    _wipe(db, user_id)
     db.table("users").update({"total_stars": 0, "win_streak": 0, "loss_streak": 0}).eq("user_id", user_id).execute()
     write_audit(db, admin["user_id"], admin["user_email"], "PROGRESS_RESET", f"Reset progress for {target[0]['user_email']}", "warn")
     return None
@@ -162,7 +158,7 @@ def delete_account(user_id: str, admin: Annotated[dict[str, Any], Depends(requir
     target = db.table("users").select("user_id,user_email").eq("user_id", user_id).limit(1).execute().data
     if not target:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "User not found")
-    _wipe(db, user_id, delete_system_only=False)
+    _wipe(db, user_id)
     db.table("users").delete().eq("user_id", user_id).execute()
     write_audit(db, admin["user_id"], admin["user_email"], "ACCOUNT_DELETED", f"Deleted {target[0]['user_email']}", "danger")
     return None

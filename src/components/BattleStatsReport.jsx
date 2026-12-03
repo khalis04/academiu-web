@@ -30,6 +30,7 @@ export default function BattleStatsReport({
     matchHistory = [],
     currentSeason,
     archivedSeasons = [],
+    passTarget = 60,
     onDeleteArchivedSeason,
     onNavigate = () => { },
     onReplayDrillFile,
@@ -66,22 +67,22 @@ export default function BattleStatsReport({
 
     const kpis = useMemo(() => {
         const total = matchHistory.length;
-        const passed = matchHistory.filter((m) => m.score >= 60).length;
+        const passed = matchHistory.filter((m) => m.score >= passTarget).length;
         const passRate = total > 0 ? Math.round((passed / total) * 100) : 0;
         const avgScore =
             total > 0
                 ? Math.round(matchHistory.reduce((s, m) => s + m.score, 0) / total)
                 : 0;
-        const weakCount = matchHistory.filter((m) => m.score < 60).length;
+        const weakCount = matchHistory.filter((m) => m.score < passTarget).length;
         return { total, passed, passRate, avgScore, weakCount };
-    }, [matchHistory]);
+    }, [matchHistory, passTarget]);
 
     const filteredDrills = useMemo(() => {
         if (historyFilter === 'weak') {
-            return matchHistory.filter((m) => m.score < 60);
+            return matchHistory.filter((m) => m.score < passTarget);
         }
         return matchHistory;
-    }, [matchHistory, historyFilter]);
+    }, [matchHistory, historyFilter, passTarget]);
 
     const chartData = {
         labels: subjectStats.map((s) =>
@@ -92,9 +93,9 @@ export default function BattleStatsReport({
                 label: 'Avg Score (%)',
                 data: subjectStats.map((s) => s.avg),
                 backgroundColor: subjectStats.map((s) =>
-                    s.avg >= 60 ? 'rgba(216, 184, 120, 0.82)' : 'rgba(244, 63, 94, 0.78)'
+                    s.avg >= passTarget ? 'rgba(216, 184, 120, 0.82)' : 'rgba(244, 63, 94, 0.78)'
                 ),
-                borderColor: subjectStats.map((s) => (s.avg >= 60 ? '#F5D78E' : '#FB7185')),
+                borderColor: subjectStats.map((s) => (s.avg >= passTarget ? '#F5D78E' : '#FB7185')),
                 borderWidth: 1.5,
                 borderRadius: 8
             }
@@ -250,7 +251,7 @@ export default function BattleStatsReport({
                                     </div>
                                 </div>
                                 <span className="text-[10px] font-mono font-bold text-[#F5D78E] px-2.5 py-1 rounded-lg bg-[#D8B878]/15 border border-[#D8B878]/40">
-                                    Target: 60%
+                                    Target: {passTarget}%
                                 </span>
                             </div>
 
@@ -279,7 +280,7 @@ export default function BattleStatsReport({
                                         {subjectStats.map((s) => (
                                             <span
                                                 key={s.subject}
-                                                className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border ${s.avg >= 60
+                                                className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border ${s.avg >= passTarget
                                                         ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-300'
                                                         : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
                                                     }`}
@@ -335,7 +336,7 @@ export default function BattleStatsReport({
                             ) : (
                                 <div className="game-scroll flex-1 space-y-2 pr-1">
                                     {filteredDrills.map((m) => {
-                                        const isWeak = m.score < 60;
+                                        const isWeak = m.score < passTarget;
                                         return (
                                             <div
                                                 key={m.id}
@@ -379,6 +380,7 @@ export default function BattleStatsReport({
                                                             type="button"
                                                             onClick={() => onReplayDrillFile(m)}
                                                             title="Replay Drill"
+                                                            aria-label="Replay drill"
                                                             className="p-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition"
                                                         >
                                                             <RotateCcw className="w-3.5 h-3.5" />
@@ -389,6 +391,7 @@ export default function BattleStatsReport({
                                                             type="button"
                                                             onClick={() => onDeleteDrillFile(m.id)}
                                                             title="Delete Record"
+                                                            aria-label="Delete record"
                                                             className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition"
                                                         >
                                                             <Trash2 className="w-3.5 h-3.5" />

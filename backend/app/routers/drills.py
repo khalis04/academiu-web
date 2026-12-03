@@ -72,8 +72,8 @@ def create_drill(
     request: Request,
     files: Annotated[list[UploadFile], File(...)],
     subject_id: Annotated[str, Form(alias="subjectId")],
-    subtopic: Annotated[str, Form()],
     format: Annotated[str, Form()],
+    subtopic: Annotated[str, Form()] = "",
     timer_on: Annotated[bool, Form(alias="timerOn")] = False,
     user: Annotated[dict[str, Any], Depends(require_student)] = None,
 ) -> dict:
@@ -90,14 +90,15 @@ def create_drill(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No readable text found in the uploaded files")
 
     count = _load_config(db)["min_questions"]
-    questions = ai.generate_questions(material, subject["name"], subtopic.strip(), fmt, count)
+    focus = subtopic.strip() or "Full Material Overview"
+    questions = ai.generate_questions(material, subject["name"], focus, fmt, count)
 
     session = db.table("practice_session").insert({
         "session_id": str(uuid4()),
         "user_id": user["user_id"],
         "season_id": subject["season_id"],
         "subject_id": subject_id,
-        "subtopic": subtopic.strip(),
+        "subtopic": focus,
         "format": fmt,
         "file_names": ", ".join(f.filename or "" for f in files),
         "timer_on": timer_on,
@@ -187,6 +188,7 @@ def submit_drill(drill_id: str, body: DrillSubmit, user: Annotated[dict[str, Any
         "starDelta": streaks["star_delta"],
         "streakEvent": streaks["streak_event"],
         "timeSpentSeconds": body.time_spent_seconds,
+        "autoSubmitted": body.auto_submitted,
         "winStreak": streaks["win_streak"],
         "lossStreak": streaks["loss_streak"],
     }
@@ -210,6 +212,12 @@ def submit_drill(drill_id: str, body: DrillSubmit, user: Annotated[dict[str, Any
     updated = raw[0] if isinstance(raw, list) else raw
     new_total = updated.get("totalStars") if isinstance(updated, dict) else max(0, stars["total_stars"] + streaks["star_delta"])
     new_tier = tier_info(new_total, cfg["tiers"])["tier"] if cfg["tiers"] else "Warrior"
+
+    # Best-effort: no-op until migration 004 adds the column.
+    try:
+        db.table("practice_session").update({"auto_submitted": body.auto_submitted}).eq("session_id", drill_id).execute()
+    except Exception:
+        pass
 
     # Save a weakness record for the skill with the most wrong answers (Phase 6, best-effort).
     if scored["score"] < cfg["pass_target"] and wrong_by_skill:

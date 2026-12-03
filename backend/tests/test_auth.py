@@ -44,6 +44,9 @@ def test_register_and_me(client):
         "tier": "Warrior",
         "nextTier": "Elite",
         "progressPct": 0,
+        "defaultFormat": "MCQ",
+        "defaultTimer": True,
+        "dailyReminder": True,
     }
 
 

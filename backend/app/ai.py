@@ -1,15 +1,19 @@
 """All AI calls and file text extraction. Provider and model come from env vars."""
 import io
 import json
+import logging
 import time
 
 import pymupdf as fitz
 from fastapi import HTTPException, UploadFile, status
 from google import genai
+from google.genai import errors
 from pptx import Presentation
 
 from . import config
 from .schemas import GeneratedQuestions
+
+logger = logging.getLogger("academiu")
 
 MAX_FILES = 5
 MAX_BYTES = 10 * 1024 * 1024
@@ -50,19 +54,63 @@ def extract_text(filename: str, content: bytes) -> str:
     raise ValueError("Unsupported file type")
 
 
+# Free-tier fallback order, best first. AI_MODEL and AI_MODELS still take priority.
+DEFAULT_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.7-flash",
+)
+BUSY_COOLDOWN = 120  # seconds to skip a model after 429/503
+CALL_TIMEOUT_MS = 15000
+
+_busy_until: dict[str, float] = {}
+_unavailable: set[str] = set()
+
+
+def _models() -> list[str]:
+    """Configured models first, then the free defaults, without duplicates."""
+    names = [config.get("AI_MODEL"), *config.get("AI_MODELS").split(",")]
+    out: list[str] = []
+    for raw in [*names, *DEFAULT_MODELS]:
+        name = raw.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
 def _ask(prompt: str) -> str:
     if config.get("AI_PROVIDER", "gemini") != "gemini":
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "AI provider not configured")
-    model = config.require("AI_MODEL")
-    client = genai.Client(api_key=config.require("GEMINI_API_KEY"))
-    try:
-        return client.models.generate_content(model=model, contents=prompt).text
-    except Exception:
-        time.sleep(2)  # single retry (D8)
+    client = genai.Client(
+        api_key=config.require("GEMINI_API_KEY"),
+        http_options={"timeout": CALL_TIMEOUT_MS},
+    )
+    now = time.monotonic()
+    for model in _models():
+        if model in _unavailable or _busy_until.get(model, 0) > now:
+            continue
         try:
-            return client.models.generate_content(model=model, contents=prompt).text
+            text = client.models.generate_content(model=model, contents=prompt).text
+            if text:
+                return text
+            logger.warning("Gemini returned no text from %s, trying next model", model)
+        except errors.APIError as e:
+            if e.code == 404:
+                _unavailable.add(model)
+                logger.warning("Gemini model %s is gone, skipping it from now on", model)
+            elif e.code in (429, 500, 503, 504):
+                _busy_until[model] = time.monotonic() + BUSY_COOLDOWN
+                logger.warning("Gemini %s on %s, trying next model", e.code, model)
+            else:
+                logger.warning("Gemini error %s on %s: %s", e.code, model, e.message)
+                raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The AI request failed, check the server log")
         except Exception:
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The AI is busy, try again in a minute")
+            logger.exception("Gemini call failed")
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The AI request failed, check the server log")
+    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The AI is busy, try again in a minute")
 
 
 def _parse_json(text: str) -> dict:

@@ -19,7 +19,7 @@ Fill `.env` with real values. It is gitignored and must never be committed.
 | `SUPABASE_URL` / `SUPABASE_KEY` | Supabase project URL and **service_role** key |
 | `JWT_SECRET` | Token signing (`python -c "import secrets;print(secrets.token_hex(32))"`) |
 | `GOOGLE_CLIENT_ID` | Google ID-token verification |
-| `GEMINI_API_KEY` / `AI_PROVIDER` / `AI_MODEL` | AI question generation |
+| `GEMINI_API_KEY` / `AI_PROVIDER` / `AI_MODEL` | AI question generation; `AI_MODELS` (optional) lists extra fallbacks tried when a model is busy |
 | `FRONTEND_ORIGIN` | CORS allowlist, e.g. `http://localhost:5173` |
 
 ## Database
@@ -64,7 +64,7 @@ app/
   ratelimit.py   slowapi limiter
   schemas.py     Pydantic models (camelCase)
   routers/       auth, me, config, seasons, subjects, subtopics, drills,
-                 weaknesses, exam_results, reports, admin
+                 weaknesses, reports, admin
 migrations/      001..003 SQL (run by the owner)
 docs/            PRD.md, api.md
 tests/           pytest suite

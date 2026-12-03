@@ -35,10 +35,10 @@ Base URL: `http://localhost:8000` · All routes are under `/api`.
 
 | Method | URL | Body | Response |
 |---|---|---|---|
-| GET | `/api/me` | — | `{user, totalStars, winStreak, lossStreak, tier, nextTier, progressPct}` |
+| GET | `/api/me` | — | `{user, totalStars, winStreak, lossStreak, tier, nextTier, progressPct, defaultFormat, defaultTimer, dailyReminder}` |
 | PATCH | `/api/me` | `{name, email}` | `{name, email, role, isGuest, provider}` (duplicate email → 409) |
 | PUT | `/api/me/password` | `{currentPassword, newPassword}` | `204` (Google-only account → 400) |
-| PUT | `/api/me/preferences` | `{defaultFormat, defaultTimer, dailyReminder}` | `204` |
+| PUT | `/api/me/preferences` | `{defaultFormat: MCQ or Fill-in-the-Blank, defaultTimer: bool (true = countdown), dailyReminder: bool}` | `204` |
 
 ## Config
 
@@ -114,21 +114,11 @@ A drill can be submitted once (409). Grading is server-side (MCQ by letter, Fill
 | PATCH | `/api/weakness-records/{id}` | `{type?, validated?}` |
 | DELETE | `/api/weakness-records/{id}` | `204` |
 
-## Exam results (CRUDS)
-
-| Method | URL | Notes |
-|---|---|---|
-| GET | `/api/exam-results` | `?subject=&source=` |
-| POST | `/api/exam-results` | `{subjectName, score, maxScore, examDate, source}`; `source` ∈ previous/system; `score ≤ maxScore` |
-| PATCH | `/api/exam-results/{id}` | owner only |
-| DELETE | `/api/exam-results/{id}` | `204` |
-
 ## Reports (read-only)
 
 | Method | URL | Response |
 |---|---|---|
 | GET | `/api/reports/performance` | `{scoresOverTime, weakAreas, accuracyByDay, accuracyBySubject}` |
-| GET | `/api/reports/achievement` | `[{subject, previousPercentage, systemPercentage, difference}]` |
 
 ## Admin (all require admin token)
 
@@ -136,7 +126,7 @@ A drill can be submitted once (409). Grading is server-side (MCQ by letter, Fill
 |---|---|---|
 | GET | `/api/admin/users` | `?search=&role=&status=`; fields include `stars, tier, drillCount, folderCount, avgScore, seasonName`. No password |
 | PATCH | `/api/admin/users/{id}` | `{role?}` or `{status?}`. Cannot demote/suspend self or the last admin |
-| POST | `/api/admin/users/{id}/reset-progress` | deletes seasons/subjects/drills/weaknesses + system results, zeroes stars; keeps account + previous results |
+| POST | `/api/admin/users/{id}/reset-progress` | deletes seasons/subjects/drills/weaknesses, zeroes stars; keeps the account |
 | DELETE | `/api/admin/users/{id}` | deletes the account and all its data (cannot delete self) |
 | GET | `/api/admin/telemetry` | `{totalUsers, studentCount, adminCount, suspendedCount, totalDrills, platformAvg, tierCounts}` |
 | GET | `/api/admin/audit-logs` | `?search=`; newest first, 150 per request |

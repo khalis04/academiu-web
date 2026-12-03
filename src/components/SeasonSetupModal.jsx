@@ -11,6 +11,8 @@ export default function SeasonSetupModal({
     const [seasonName, setSeasonName] = useState('');
     const [durationYears, setDurationYears] = useState('0');
     const [durationMonths, setDurationMonths] = useState('6');
+    const [error, setError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
 
     const isOnboarding = mode === 'onboarding';
     const parsedYears = Math.max(0, parseInt(durationYears, 10) || 0);
@@ -22,14 +24,21 @@ export default function SeasonSetupModal({
         ? formatSeasonDuration({ durationYears: parsedYears, durationMonths: parsedMonths })
         : 'Set at least 1 month or year';
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!canSubmit) return;
-        onCreateSeason({
-            name: seasonName.trim(),
-            durationYears: parsedYears,
-            durationMonths: parsedMonths
-        });
+        if (!canSubmit || submitting) return;
+        setError('');
+        setSubmitting(true);
+        try {
+            await onCreateSeason({
+                name: seasonName.trim(),
+                durationYears: parsedYears,
+                durationMonths: parsedMonths
+            });
+        } catch (err) {
+            setError(err?.detail || 'Could not create the season. Please try again.');
+            setSubmitting(false);
+        }
     };
 
     return (
@@ -153,6 +162,12 @@ export default function SeasonSetupModal({
                     </div>
 
                     {/* Submit */}
+                    {error && (
+                        <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>{error}</span>
+                        </div>
+                    )}
                     <div className="flex items-center justify-end gap-2.5 pt-2">
                         {!isOnboarding && onClose && (
                             <button
@@ -165,10 +180,16 @@ export default function SeasonSetupModal({
                         )}
                         <button
                             type="submit"
-                            disabled={!canSubmit}
+                            disabled={!canSubmit || submitting}
                             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#3B6FE0] to-[#1E3F8A] border-b-2 border-[#0D1F44] text-white text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-110"
                         >
-                            <span>{isOnboarding ? 'Create Season & Enter' : 'Archive & Start Season'}</span>
+                            <span>
+                                {submitting
+                                    ? 'Creating Season…'
+                                    : isOnboarding
+                                        ? 'Create Season & Enter'
+                                        : 'Archive & Start Season'}
+                            </span>
                             <ArrowRight className="w-4 h-4" />
                         </button>
                     </div>

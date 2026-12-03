@@ -13,46 +13,23 @@ import {
     Flame,
     Eye,
     EyeOff,
-    X,
     LogIn,
     UserPlus,
     LockKeyhole
 } from 'lucide-react';
+import { GoogleLogin } from '@react-oauth/google';
 import { OfficialLogo, RankCrest, DEFAULT_SYSTEM_CONFIG } from '../App';
 import AnnouncementBanner from './AnnouncementBanner';
+import {
+    register as apiRegister,
+    login as apiLogin,
+    guest as apiGuest,
+    googleSignIn,
+    adminGoogleVerify,
+    getPublicConfig,
+} from '../api/endpoints';
+import { setToken } from '../api/session';
 import '../game-fit.css';
-
-const ACCOUNTS_STORAGE_KEY = 'academiu_registered_accounts';
-
-const DEFAULT_ADMIN_ACCOUNT = {
-    name: 'Arena Admin',
-    email: 'admin@academiu.com',
-    password: 'admin123',
-    provider: 'email',
-    role: 'admin',
-    status: 'active'
-};
-
-function loadAccounts() {
-    try {
-        const raw = localStorage.getItem(ACCOUNTS_STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : [];
-        const hasAdmin = parsed.some((acc) => acc.role === 'admin');
-        if (!hasAdmin) {
-            const seeded = [DEFAULT_ADMIN_ACCOUNT, ...parsed];
-            localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(seeded));
-            return seeded;
-        }
-        return parsed;
-    } catch {
-        localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify([DEFAULT_ADMIN_ACCOUNT]));
-        return [DEFAULT_ADMIN_ACCOUNT];
-    }
-}
-
-function saveAccounts(accounts) {
-    localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
-}
 
 function GoogleIcon({ className = 'w-4 h-4' }) {
     return (
@@ -79,8 +56,13 @@ function GoogleIcon({ className = 'w-4 h-4' }) {
 
 export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CONFIG }) {
     const cfg = { ...DEFAULT_SYSTEM_CONFIG, ...systemConfig };
-    const isMaintenance = Boolean(cfg.maintenanceMode);
-    const hasBanner = isMaintenance || Boolean(cfg.announcement?.trim());
+
+    const [banner, setBanner] = useState({
+        announcement: cfg.announcement || '',
+        maintenanceMode: Boolean(cfg.maintenanceMode),
+    });
+    const isMaintenance = Boolean(banner.maintenanceMode);
+    const hasBanner = isMaintenance || Boolean(banner.announcement?.trim());
 
     const [authMode, setAuthMode] = useState(isMaintenance ? 'admin' : 'signin');
     const [name, setName] = useState('');
@@ -90,20 +72,30 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [infoMsg, setInfoMsg] = useState('');
+    const [submitting, setSubmitting] = useState(false);
 
-    // Strict Admin 2-Step Verification
+    // Strict Admin 2-Step Verification (step 2 = real Google ID token)
     const [adminStep, setAdminStep] = useState(1);
-    const [pendingAdmin, setPendingAdmin] = useState(null);
+    const [pendingToken, setPendingToken] = useState(null);
+    const [pendingAdminEmail, setPendingAdminEmail] = useState('');
 
-    // Google Modal State
-    const [showGoogleModal, setShowGoogleModal] = useState(false);
-    const [googleContext, setGoogleContext] = useState('student-signin');
-    const [googleEmail, setGoogleEmail] = useState('');
-    const [googleName, setGoogleName] = useState('');
-    const [googleError, setGoogleError] = useState('');
-
+    // Banner and maintenance come from the server (fallback: the prop App passes).
     useEffect(() => {
-        loadAccounts();
+        let cancelled = false;
+        getPublicConfig()
+            .then((data) => {
+                if (cancelled) return;
+                setBanner({
+                    announcement: data?.announcement || '',
+                    maintenanceMode: Boolean(data?.maintenanceMode),
+                });
+            })
+            .catch(() => {
+                /* keep the prop fallback if the server is unreachable */
+            });
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     useEffect(() => {
@@ -122,14 +114,30 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
         setPassword('');
         setConfirmPassword('');
         setAdminStep(1);
-        setPendingAdmin(null);
+        setPendingToken(null);
     };
 
-    const handleStudentSignIn = (e) => {
-        e.preventDefault();
+    const runRequest = async (requestFn) => {
+        setSubmitting(true);
         setError('');
         setInfoMsg('');
+        try {
+            return await requestFn();
+        } catch (err) {
+            setError(err?.detail || err?.message || 'Something went wrong. Please try again.');
+            return null;
+        } finally {
+            setSubmitting(false);
+        }
+    };
 
+    const enterWith = (data) => {
+        if (data?.token) setToken(data.token);
+        if (data?.user) onEnterApp(data.user);
+    };
+
+    const handleStudentSignIn = async (e) => {
+        e.preventDefault();
         if (isMaintenance) {
             setError('Student login is disabled during System Maintenance.');
             return;
@@ -141,48 +149,17 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
             return;
         }
 
-        const accounts = loadAccounts();
-        const matched = accounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
-
-        if (!matched) {
-            setError('No account found with that email. Create an account first.');
-            return;
-        }
-
-        if (matched.role === 'admin') {
+        const data = await runRequest(() => apiLogin({ email: cleanEmail, password }));
+        if (!data) return;
+        if (data.step) {
             setError('Admin accounts must sign in through the Admin tab.');
             return;
         }
-
-        if (matched.status === 'suspended') {
-            setError('This account has been suspended by an administrator.');
-            return;
-        }
-
-        if (matched.provider === 'google' && !matched.password) {
-            setError('This account uses Google Sign-In. Please continue with Google below.');
-            return;
-        }
-
-        if (matched.password !== password) {
-            setError('Incorrect password. Please try again.');
-            return;
-        }
-
-        onEnterApp({
-            name: matched.name,
-            email: matched.email,
-            role: matched.role || 'student',
-            provider: matched.provider || 'email',
-            isGuest: false
-        });
+        enterWith(data);
     };
 
-    const handleStudentSignUp = (e) => {
+    const handleStudentSignUp = async (e) => {
         e.preventDefault();
-        setError('');
-        setInfoMsg('');
-
         if (isMaintenance) {
             setError('Account registration is paused during System Maintenance.');
             return;
@@ -195,198 +172,83 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
             setError('Please fill in your name, email, and password.');
             return;
         }
-
         if (!cleanEmail.includes('@')) {
             setError('Please enter a valid email address.');
             return;
         }
-
         if (password.length < 6) {
             setError('Password must be at least 6 characters long.');
             return;
         }
-
         if (password !== confirmPassword) {
             setError('Passwords do not match.');
             return;
         }
 
-        const accounts = loadAccounts();
-        const exists = accounts.some((acc) => acc.email.toLowerCase() === cleanEmail);
-        if (exists) {
-            setError('An account with this email already exists. Please sign in.');
-            return;
-        }
-
-        const newAccount = {
-            name: cleanName,
-            email: cleanEmail,
-            password,
-            provider: 'email',
-            role: 'student',
-            status: 'active'
-        };
-
-        saveAccounts([...accounts, newAccount]);
-
-        onEnterApp({
-            name: newAccount.name,
-            email: newAccount.email,
-            role: 'student',
-            provider: 'email',
-            isGuest: false
-        });
+        const data = await runRequest(() =>
+            apiRegister({ name: cleanName, email: cleanEmail, password, confirmPassword })
+        );
+        if (!data) return;
+        enterWith(data);
     };
 
-    const handleAdminStepOne = (e) => {
+    const handleAdminStepOne = async (e) => {
         e.preventDefault();
-        setError('');
-        setInfoMsg('');
-
         const cleanEmail = email.trim().toLowerCase();
         if (!cleanEmail || !password) {
             setError('Enter your registered Admin email and password.');
             return;
         }
 
-        const accounts = loadAccounts();
-        const matched = accounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
-
-        if (!matched || matched.role !== 'admin') {
+        const data = await runRequest(() => apiLogin({ email: cleanEmail, password }));
+        if (!data) return;
+        if (data.step !== 'google_required') {
             setError('Access denied. This email is not authorized for Admin access.');
             return;
         }
 
-        if (matched.status === 'suspended') {
-            setError('This Admin account is currently suspended.');
-            return;
-        }
-
-        if (matched.password && matched.password !== password) {
-            setError('Invalid Admin password.');
-            return;
-        }
-
-        setPendingAdmin(matched);
+        setPendingToken(data.pendingToken);
+        setPendingAdminEmail(cleanEmail);
         setAdminStep(2);
         setInfoMsg('Credentials verified. Complete Step 2 with your Google account.');
-        openGoogleModal('admin-verify', matched.email);
     };
 
-    const openGoogleModal = (context, prefillEmail = '') => {
-        if (isMaintenance && context !== 'admin-verify') return;
-        setGoogleContext(context);
-        setGoogleEmail(prefillEmail);
-        setGoogleName('');
-        setGoogleError('');
-        setShowGoogleModal(true);
+    const handleAdminGoogle = async (credentialResponse) => {
+        const idToken = credentialResponse?.credential;
+        if (!idToken) {
+            setError('Google sign-in did not return a token. Please try again.');
+            return;
+        }
+        const data = await runRequest(() => adminGoogleVerify(pendingToken, idToken));
+        if (!data) return;
+        setAdminStep(1);
+        setPendingToken(null);
+        enterWith(data);
     };
 
-    const handleCompleteGoogleAuth = (e) => {
-        e.preventDefault();
-        setGoogleError('');
-
-        const cleanEmail = googleEmail.trim().toLowerCase();
-        if (!cleanEmail || !cleanEmail.includes('@')) {
-            setGoogleError('Enter a valid Google email address.');
+    const handleGoogleStudent = async (credentialResponse) => {
+        if (isMaintenance) {
+            setError('Student login is disabled during System Maintenance.');
             return;
         }
-
-        const accounts = loadAccounts();
-
-        if (googleContext === 'admin-verify') {
-            if (!pendingAdmin) {
-                setGoogleError('Admin session expired. Please verify credentials again.');
-                return;
-            }
-
-            if (cleanEmail !== pendingAdmin.email.toLowerCase()) {
-                setGoogleError(
-                    `Google account mismatch. Please verify using ${pendingAdmin.email}.`
-                );
-                return;
-            }
-
-            setShowGoogleModal(false);
-            onEnterApp({
-                name: pendingAdmin.name,
-                email: pendingAdmin.email,
-                role: 'admin',
-                provider: 'google',
-                isGuest: false
-            });
+        const idToken = credentialResponse?.credential;
+        if (!idToken) {
+            setError('Google sign-in did not return a token. Please try again.');
             return;
         }
-
-        const existing = accounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
-
-        if (existing) {
-            if (existing.role === 'admin') {
-                setGoogleError(
-                    'Admin accounts require Email + Password + Google verification via the Admin tab.'
-                );
-                return;
-            }
-            if (existing.status === 'suspended') {
-                setGoogleError('This account has been suspended by an administrator.');
-                return;
-            }
-
-            setShowGoogleModal(false);
-            onEnterApp({
-                name: existing.name,
-                email: existing.email,
-                role: existing.role || 'student',
-                provider: 'google',
-                isGuest: false
-            });
-            return;
-        }
-
-        if (googleContext === 'student-signin') {
-            setGoogleError('No registered account found for this Google email. Switch to Sign Up first.');
-            return;
-        }
-
-        const resolvedName =
-            googleName.trim() ||
-            cleanEmail
-                .split('@')[0]
-                .replace(/[._-]+/g, ' ')
-                .replace(/\b\w/g, (c) => c.toUpperCase());
-
-        const newGoogleStudent = {
-            name: resolvedName,
-            email: cleanEmail,
-            password: '',
-            provider: 'google',
-            role: 'student',
-            status: 'active'
-        };
-
-        saveAccounts([...accounts, newGoogleStudent]);
-        setShowGoogleModal(false);
-        onEnterApp({
-            name: newGoogleStudent.name,
-            email: newGoogleStudent.email,
-            role: 'student',
-            provider: 'google',
-            isGuest: false
-        });
+        const data = await runRequest(() => googleSignIn(idToken));
+        if (!data) return;
+        enterWith(data);
     };
 
-    const handleGuestEnter = () => {
+    const handleGuestEnter = async () => {
         if (isMaintenance) return;
-        onEnterApp({
-            name: 'Guest Challenger',
-            email: '',
-            role: 'student',
-            provider: 'guest',
-            isGuest: true
-        });
+        const data = await runRequest(() => apiGuest());
+        if (!data) return;
+        enterWith(data);
     };
 
-    const previewTiers = ['Warrior', 'Elite', 'Master', 'Grandmaster', 'Epic', 'Legend', 'Mythic'];
+    const tierNames = (cfg.tiers || []).map((tier) => tier.name);
 
     return (
         <div className="h-dvh max-h-dvh overflow-hidden bg-[#09152E] text-[#FAF6EE] relative flex flex-col px-4 sm:px-6 lg:px-8 py-3 sm:py-4">
@@ -400,7 +262,7 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
             {hasBanner && (
                 <div className="relative z-10 w-full max-w-6xl mx-auto mb-3 shrink-0">
                     <AnnouncementBanner
-                        message={cfg.announcement}
+                        message={banner.announcement}
                         maintenanceMode={isMaintenance}
                     />
                 </div>
@@ -412,37 +274,47 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
             LEFT SHOWCASE PANEL (7 COLS)
            ============================================================ */}
                 <div className="hidden lg:flex lg:col-span-7 flex-col justify-center gap-4 min-h-0">
-                    {/* Enlarged Brand Crest + Status Pill */}
-                    <div className="flex items-center justify-between gap-4">
-                        <OfficialLogo
-                            variant="full"
-                            size="lg"
-                            imgClassName={hasBanner ? 'h-20 xl:h-24' : 'h-24 xl:h-28'}
-                        />
+                    {/* Enlarged Brand Crest + Wordmark + Status Pill */}
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                        <div className="flex items-center gap-5 min-w-0">
+                            <OfficialLogo
+                                variant="full"
+                                size="lg"
+                                className="shrink-0"
+                                imgClassName={hasBanner ? 'h-20 xl:h-24' : 'h-24 xl:h-28'}
+                            />
+                            <div className="min-w-0">
+                                <h1 className="text-3xl xl:text-4xl font-black tracking-tight text-[#FAF6EE] leading-[1.1] lg:whitespace-nowrap">
+                                    ClutchUp{' '}
+                                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#F5D78E] to-[#D8B878]">
+                                        Arena
+                                    </span>
+                                </h1>
+                                <div className="mt-1.5 text-sm font-bold text-transparent bg-clip-text bg-gradient-to-r from-[#F5D78E] to-[#D8B878]">
+                                    Your Gamified Study Companion
+                                </div>
+                            </div>
+                        </div>
 
-                        {isMaintenance ? (
+                        {isMaintenance && (
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-black uppercase tracking-wider text-rose-200 bg-rose-500/20 border border-rose-400/50 px-3.5 py-1.5 rounded-full">
                                 <Wrench className="w-3.5 h-3.5 text-rose-300" />
                                 System Maintenance
-                            </span>
-                        ) : (
-                            <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#D8B878] bg-[#D8B878]/10 border border-[#D8B878]/30 px-3.5 py-1.5 rounded-full">
-                                Ranked Study Arena
                             </span>
                         )}
                     </div>
 
                     {/* Hero Copy */}
                     <div className="space-y-2">
-                        <h1 className="text-3xl xl:text-4xl font-black tracking-tight text-[#FAF6EE] leading-[1.1]">
-                            Turn Lecture Notes Into{' '}
-                            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#F5D78E] to-[#D8B878]">
-                                Ranked Arena Battles.
-                            </span>
-                        </h1>
                         <p className="text-sm text-[#A9B8D6] max-w-xl leading-relaxed">
-                            Upload your PDFs, slides, or notes into Clutchup Arena to generate timed practice drills, protect your win streak, and climb from Warrior to Mythic every semester.
+                            Turn every practice session into preparation for your next academic victory.
                         </p>
+                        <div className="text-sm font-black uppercase tracking-widest text-[#FAF6EE]">
+                            DRILL TO{' '}
+                            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#F5D78E] to-[#D8B878]">
+                                CLUTCH.
+                            </span>
+                        </div>
                     </div>
 
                     {/* System Rules Feature Cards */}
@@ -489,7 +361,7 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                             </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                            {previewTiers.map((tier) => (
+                            {tierNames.map((tier) => (
                                 <div key={tier} className="flex flex-col items-center gap-0.5 shrink-0">
                                     <RankCrest tierName={tier} size="sm" />
                                     <span className="text-[10px] font-bold text-[#D6DEF0]">{tier}</span>
@@ -526,8 +398,8 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                 disabled={isMaintenance}
                                 onClick={() => switchMode('signin')}
                                 className={`py-1.5 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${authMode === 'signin'
-                                        ? 'bg-[#1E3F8A] text-[#FAF6EE] shadow-sm border border-[#D8B878]/40'
-                                        : 'text-[#A9B8D6] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed'
+                                    ? 'bg-[#1E3F8A] text-[#FAF6EE] shadow-sm border border-[#D8B878]/40'
+                                    : 'text-[#A9B8D6] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed'
                                     }`}
                             >
                                 <LogIn className="w-3.5 h-3.5" />
@@ -539,8 +411,8 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                 disabled={isMaintenance}
                                 onClick={() => switchMode('signup')}
                                 className={`py-1.5 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${authMode === 'signup'
-                                        ? 'bg-[#1E3F8A] text-[#FAF6EE] shadow-sm border border-[#D8B878]/40'
-                                        : 'text-[#A9B8D6] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed'
+                                    ? 'bg-[#1E3F8A] text-[#FAF6EE] shadow-sm border border-[#D8B878]/40'
+                                    : 'text-[#A9B8D6] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed'
                                     }`}
                             >
                                 <UserPlus className="w-3.5 h-3.5" />
@@ -551,8 +423,8 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                 type="button"
                                 onClick={() => switchMode('admin')}
                                 className={`py-1.5 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${authMode === 'admin'
-                                        ? 'bg-gradient-to-r from-[#D8B878] to-[#F5D78E] text-[#09152E] font-black shadow-sm'
-                                        : 'text-[#D8B878] hover:text-[#F5D78E]'
+                                    ? 'bg-gradient-to-r from-[#D8B878] to-[#F5D78E] text-[#09152E] font-black shadow-sm'
+                                    : 'text-[#D8B878] hover:text-[#F5D78E]'
                                     }`}
                             >
                                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -634,9 +506,10 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
 
                                 <button
                                     type="submit"
-                                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D8B878] to-[#F5D78E] hover:brightness-105 text-[#09152E] font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg"
+                                    disabled={submitting}
+                                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D8B878] to-[#F5D78E] hover:brightness-105 text-[#09152E] font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-50"
                                 >
-                                    <span>Enter Arena</span>
+                                    <span>{submitting ? 'Signing in…' : 'Enter Arena'}</span>
                                     <ArrowRight className="w-4 h-4" />
                                 </button>
                             </form>
@@ -706,9 +579,10 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
 
                                 <button
                                     type="submit"
-                                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D8B878] to-[#F5D78E] hover:brightness-105 text-[#09152E] font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg"
+                                    disabled={submitting}
+                                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D8B878] to-[#F5D78E] hover:brightness-105 text-[#09152E] font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-50"
                                 >
-                                    <span>Create Account & Enter</span>
+                                    <span>{submitting ? 'Creating account…' : 'Create Account & Enter'}</span>
                                     <ArrowRight className="w-4 h-4" />
                                 </button>
                             </form>
@@ -720,8 +594,8 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                 <div className="flex items-center gap-2 text-[11px] font-bold">
                                     <span
                                         className={`px-2.5 py-1 rounded-lg border ${adminStep === 1
-                                                ? 'bg-[#1E3F8A] border-[#D8B878] text-[#FAF6EE]'
-                                                : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                            ? 'bg-[#1E3F8A] border-[#D8B878] text-[#FAF6EE]'
+                                            : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
                                             }`}
                                     >
                                         1. Email & Password
@@ -729,8 +603,8 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                     <span className="text-[#A9B8D6]">→</span>
                                     <span
                                         className={`px-2.5 py-1 rounded-lg border ${adminStep === 2
-                                                ? 'bg-[#1E3F8A] border-[#D8B878] text-[#FAF6EE]'
-                                                : 'bg-[#09152E] border-white/10 text-[#A9B8D6]'
+                                            ? 'bg-[#1E3F8A] border-[#D8B878] text-[#FAF6EE]'
+                                            : 'bg-[#09152E] border-white/10 text-[#A9B8D6]'
                                             }`}
                                     >
                                         2. Google Verify
@@ -781,10 +655,11 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
 
                                         <button
                                             type="submit"
-                                            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D8B878] to-[#F5D78E] hover:brightness-105 text-[#09152E] font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg"
+                                            disabled={submitting}
+                                            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D8B878] to-[#F5D78E] hover:brightness-105 text-[#09152E] font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-50"
                                         >
                                             <ShieldCheck className="w-4 h-4" />
-                                            <span>Verify & Continue to Google</span>
+                                            <span>{submitting ? 'Verifying…' : 'Verify & Continue to Google'}</span>
                                         </button>
                                     </form>
                                 ) : (
@@ -792,23 +667,30 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                         <div className="text-xs text-[#D6DEF0]">
                                             Verified credential for{' '}
                                             <span className="font-mono font-bold text-[#F5D78E]">
-                                                {pendingAdmin?.email}
+                                                {pendingAdminEmail}
                                             </span>
                                             . Complete Google check to unlock the Admin Portal.
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => openGoogleModal('admin-verify', pendingAdmin?.email || '')}
-                                            className="w-full py-2 px-4 rounded-xl bg-[#FAF6EE] hover:bg-white text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition"
-                                        >
-                                            <GoogleIcon />
-                                            <span>Verify with Google Account</span>
-                                        </button>
+                                        <GoogleLogin
+                                            onSuccess={handleAdminGoogle}
+                                            onError={() => setError('Google verification failed. Please try again.')}
+                                            render={(renderProps) => (
+                                                <button
+                                                    type="button"
+                                                    onClick={renderProps.onClick}
+                                                    disabled={renderProps.disabled || submitting}
+                                                    className="w-full py-2 px-4 rounded-xl bg-[#FAF6EE] hover:bg-white text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+                                                >
+                                                    <GoogleIcon />
+                                                    <span>{submitting ? 'Verifying…' : 'Verify with Google Account'}</span>
+                                                </button>
+                                            )}
+                                        />
                                         <button
                                             type="button"
                                             onClick={() => {
                                                 setAdminStep(1);
-                                                setPendingAdmin(null);
+                                                setPendingToken(null);
                                                 setInfoMsg('');
                                             }}
                                             className="w-full text-[11px] font-bold text-[#A9B8D6] hover:text-white transition"
@@ -831,119 +713,37 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
                                     <div className="h-px flex-1 bg-white/10" />
                                 </div>
 
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        openGoogleModal(authMode === 'signup' ? 'student-signup' : 'student-signin')
-                                    }
-                                    className="w-full py-2 px-4 rounded-xl bg-[#FAF6EE] hover:bg-white text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition shadow-sm"
-                                >
-                                    <GoogleIcon />
-                                    <span>
-                                        {authMode === 'signup' ? 'Sign up with Google' : 'Sign in with Google'}
-                                    </span>
-                                </button>
+                                <GoogleLogin
+                                    onSuccess={handleGoogleStudent}
+                                    onError={() => setError('Google sign-in failed. Please try again.')}
+                                    render={(renderProps) => (
+                                        <button
+                                            type="button"
+                                            onClick={renderProps.onClick}
+                                            disabled={renderProps.disabled || submitting}
+                                            className="w-full py-2 px-4 rounded-xl bg-[#FAF6EE] hover:bg-white text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition shadow-sm disabled:opacity-50"
+                                        >
+                                            <GoogleIcon />
+                                            <span>
+                                                {authMode === 'signup' ? 'Sign up with Google' : 'Sign in with Google'}
+                                            </span>
+                                        </button>
+                                    )}
+                                />
 
                                 <button
                                     type="button"
                                     onClick={handleGuestEnter}
-                                    className="w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 hover:border-[#D8B878]/50 text-[#D6DEF0] hover:text-white font-bold text-xs transition"
+                                    disabled={submitting}
+                                    className="w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 hover:border-[#D8B878]/50 text-[#D6DEF0] hover:text-white font-bold text-xs transition disabled:opacity-50"
                                 >
-                                    Try Guest Mode (Progress Not Saved)
+                                    Try Guest Mode (Read-Only Demo)
                                 </button>
                             </div>
                         )}
                     </div>
                 </div>
             </div>
-
-            {/* GOOGLE ACCOUNT VERIFICATION MODAL */}
-            {showGoogleModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-                    <div className="w-full max-w-sm rounded-3xl bg-[#FAF6EE] text-slate-900 shadow-2xl border border-slate-200 overflow-hidden">
-                        <div className="px-6 py-4 bg-white border-b border-slate-200 flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                                <GoogleIcon className="w-5 h-5" />
-                                <span className="text-sm font-black text-slate-900">
-                                    {googleContext === 'admin-verify'
-                                        ? 'Admin Google Verification'
-                                        : googleContext === 'student-signup'
-                                            ? 'Sign up with Google'
-                                            : 'Sign in with Google'}
-                                </span>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setShowGoogleModal(false)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                                aria-label="Close modal"
-                            >
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleCompleteGoogleAuth} className="p-6 space-y-4">
-                            <p className="text-xs text-slate-600 leading-relaxed">
-                                {googleContext === 'admin-verify'
-                                    ? `Confirm ownership of ${pendingAdmin?.email} to finalize strict Admin authentication for Clutchup Arena.`
-                                    : 'Continue to Clutchup Arena using your Google account.'}
-                            </p>
-
-                            {googleError && (
-                                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-start gap-2">
-                                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                                    <span>{googleError}</span>
-                                </div>
-                            )}
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Google Email
-                                </label>
-                                <input
-                                    type="email"
-                                    required
-                                    value={googleEmail}
-                                    onChange={(e) => setGoogleEmail(e.target.value)}
-                                    placeholder="yourname@gmail.com"
-                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-blue-600 text-sm font-semibold focus:outline-none"
-                                />
-                            </div>
-
-                            {googleContext === 'student-signup' && (
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Display Name (Optional)
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={googleName}
-                                        onChange={(e) => setGoogleName(e.target.value)}
-                                        placeholder="Defaults to your email name"
-                                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-blue-600 text-sm font-semibold focus:outline-none"
-                                    />
-                                </div>
-                            )}
-
-                            <div className="flex items-center justify-end gap-2 pt-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowGoogleModal(false)}
-                                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 transition"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="px-5 py-2 rounded-xl bg-[#1E3F8A] hover:bg-[#16306B] text-white text-xs font-bold transition"
-                                >
-                                    {googleContext === 'admin-verify' ? 'Verify & Enter Admin' : 'Continue'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

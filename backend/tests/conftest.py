@@ -189,7 +189,6 @@ def fake_db(monkeypatch):
     monkeypatch.setattr("app.routers.subjects.get_db", lambda: db)
     monkeypatch.setattr("app.routers.drills.get_db", lambda: db)
     monkeypatch.setattr("app.routers.weaknesses.get_db", lambda: db)
-    monkeypatch.setattr("app.routers.exam_results.get_db", lambda: db)
     monkeypatch.setattr("app.routers.reports.get_db", lambda: db)
     monkeypatch.setattr("app.routers.admin.get_db", lambda: db)
     return db

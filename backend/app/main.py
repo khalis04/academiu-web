@@ -14,7 +14,6 @@ from .routers import (
     auth,
     config as config_router,
     drills,
-    exam_results,
     me,
     reports,
     seasons,
@@ -64,7 +63,6 @@ app.include_router(subjects.router)
 app.include_router(subtopics.router)
 app.include_router(drills.router)
 app.include_router(weaknesses.router)
-app.include_router(exam_results.router)
 app.include_router(reports.router)
 app.include_router(admin.router)
 

@@ -49,11 +49,17 @@ def test_change_password_google_account(client, fake_db):
 
 def test_update_preferences(client, fake_db):
     token = register(client)
+    headers = {"Authorization": f"Bearer {token}"}
     resp = client.put("/api/me/preferences", json={
-        "defaultFormat": "Fill-in-the-Blank", "defaultTimer": True, "dailyReminder": True,
-    }, headers={"Authorization": f"Bearer {token}"})
+        "defaultFormat": "Fill-in-the-Blank", "defaultTimer": False, "dailyReminder": False,
+    }, headers=headers)
     assert resp.status_code == 204
     assert fake_db.tables["users"][0]["default_format"] == "FILL_BLANK"
+
+    me = client.get("/api/me", headers=headers).json()
+    assert me["defaultFormat"] == "FILL_BLANK"
+    assert me["defaultTimer"] is False
+    assert me["dailyReminder"] is False
 
 
 def test_rate_limit_login(client):

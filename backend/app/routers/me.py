@@ -41,10 +41,11 @@ def me(user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
 
     if user["is_guest"]:
         stars = win_streak = loss_streak = 0
+        prefs = {"default_format": "MCQ", "default_timer": True, "daily_reminder": True}
     else:
         rows = (
             db.table("users")
-            .select("total_stars,win_streak,loss_streak")
+            .select("total_stars,win_streak,loss_streak,default_format,default_timer,daily_reminder")
             .eq("user_id", user["user_id"])
             .limit(1)
             .execute()
@@ -53,6 +54,11 @@ def me(user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
         stars, win_streak, loss_streak = (
             (rows[0]["total_stars"], rows[0]["win_streak"], rows[0]["loss_streak"]) if rows else (0, 0, 0)
         )
+        prefs = {
+            "default_format": (rows[0].get("default_format") if rows else None) or "MCQ",
+            "default_timer": rows[0].get("default_timer", True) if rows else True,
+            "daily_reminder": rows[0].get("daily_reminder", True) if rows else True,
+        }
 
     info = tier_info(stars, tiers) if tiers else FALLBACK_TIER
     return {
@@ -63,6 +69,9 @@ def me(user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
         "tier": info["tier"],
         "next_tier": info["next_tier"],
         "progress_pct": info["progress_pct"],
+        "default_format": prefs["default_format"],
+        "default_timer": prefs["default_timer"],
+        "daily_reminder": prefs["daily_reminder"],
     }
 
 

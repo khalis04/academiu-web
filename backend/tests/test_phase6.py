@@ -9,42 +9,6 @@ def uid(fake_db):
     return fake_db.tables["users"][0]["user_id"]
 
 
-# --- exam results ---
-
-def test_exam_result_crud(client, fake_db):
-    token = register(client)
-    headers = {"Authorization": f"Bearer {token}"}
-    created = client.post("/api/exam-results", json={
-        "subjectName": "Math", "score": 55, "maxScore": 100, "source": "previous", "examDate": "2026-08-14",
-    }, headers=headers)
-    assert created.status_code == 201
-    exam_id = created.json()["id"]
-
-    assert client.get("/api/exam-results", headers=headers).json()[0]["id"] == exam_id
-
-    patched = client.patch(f"/api/exam-results/{exam_id}", json={
-        "subjectName": "Math", "score": 70, "maxScore": 100, "source": "system", "examDate": "2026-08-14",
-    }, headers=headers)
-    assert patched.json()["score"] == 70
-
-    assert client.delete(f"/api/exam-results/{exam_id}", headers=headers).status_code == 204
-    assert client.get("/api/exam-results", headers=headers).json() == []
-
-
-def test_exam_result_validation(client):
-    token = register(client)
-    headers = {"Authorization": f"Bearer {token}"}
-    too_high = client.post("/api/exam-results", json={
-        "subjectName": "Math", "score": 120, "maxScore": 100, "source": "previous", "examDate": "2026-08-14",
-    }, headers=headers)
-    assert too_high.status_code == 422
-
-    bad_source = client.post("/api/exam-results", json={
-        "subjectName": "Math", "score": 50, "maxScore": 100, "source": "nope", "examDate": "2026-08-14",
-    }, headers=headers)
-    assert bad_source.status_code == 422
-
-
 # --- weakness records ---
 
 def test_weakness_records_crud(client):
@@ -99,17 +63,4 @@ def test_reports_empty(client):
     perf = client.get("/api/reports/performance", headers=headers)
     assert perf.status_code == 200
     assert perf.json()["scoresOverTime"] == []
-    assert client.get("/api/reports/achievement", headers=headers).json() == []
 
-
-def test_achievement_report(client, fake_db):
-    token = register(client)
-    user = uid(fake_db)
-    fake_db.tables["exam_result"] = [
-        {"exam_id": "e1", "user_id": user, "subject_name": "Math", "score": 50, "max_score": 100, "source": "previous", "exam_date": "2026-08-14"},
-        {"exam_id": "e2", "user_id": user, "subject_name": "Math", "score": 80, "max_score": 100, "source": "system", "exam_date": "2026-10-01"},
-    ]
-    resp = client.get("/api/reports/achievement", headers={"Authorization": f"Bearer {token}"})
-    assert resp.json() == [{
-        "subject": "Math", "previousPercentage": 50, "systemPercentage": 80, "difference": -30,
-    }]

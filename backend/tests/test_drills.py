@@ -60,6 +60,20 @@ def test_create_drill_hides_answers(client, fake_db, monkeypatch):
     assert body["questions"][0]["options"] == ["3", "4", "5", "6"]
 
 
+def test_create_drill_without_subtopic(client, fake_db, monkeypatch):
+    token = register(client)
+    seed_subject(fake_db, fake_db.tables["users"][0]["user_id"])
+    monkeypatch.setattr("app.ai.generate_questions", lambda *a, **k: MCQ_QUESTIONS)
+
+    response = client.post("/api/drills", data={
+        "subjectId": "subject-1", "subtopic": "", "format": "MCQ", "timerOn": "false",
+    }, files={"files": ("notes.txt", b"two plus two", "text/plain")},
+        headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 201, response.text
+    assert fake_db.tables["practice_session"][0]["subtopic"] == "Full Material Overview"
+
+
 def test_create_drill_subject_not_owned(client, fake_db, monkeypatch):
     token = register(client)
     seed_subject(fake_db, "someone-else")
@@ -96,6 +110,7 @@ def test_submit_drill_grades_and_calls_rpc(client, fake_db, monkeypatch):
     response = client.post("/api/drills/drill-1/submit", json={
         "answers": [{"questionId": "q1", "answer": "B"}, {"questionId": "q2", "answer": "A"}],
         "timeSpentSeconds": 120,
+        "autoSubmitted": True,
     }, headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 200
@@ -112,6 +127,8 @@ def test_submit_drill_grades_and_calls_rpc(client, fake_db, monkeypatch):
     assert captured["name"] == "submit_drill"
     assert len(captured["params"]["p_attempts"]) == 2
     assert captured["params"]["p_result"]["correctCount"] == 1
+    assert captured["params"]["p_result"]["autoSubmitted"] is True
+    assert fake_db.tables["practice_session"][0]["auto_submitted"] is True
 
     # below passTarget (50% < 60) -> a weakness record is written for the failing skill
     assert fake_db.tables["weakness_record"][0]["type"] == "calculation"

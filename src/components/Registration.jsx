@@ -13,15 +13,18 @@ import {
 export default function Registration({
     registeredSubjects = [],
     matchHistory = [],
+    passTarget = 60,
     onAddSubject,
     onDeleteSubject,
     onNavigate = () => { }
 }) {
     const [subjectName, setSubjectName] = useState('');
+    const [creditHours, setCreditHours] = useState('');
     const [error, setError] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
+    const [submitting, setSubmitting] = useState(false);
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
         setError('');
         setSuccessMsg('');
@@ -40,23 +43,38 @@ export default function Registration({
             return;
         }
 
-        if (onAddSubject) {
-            onAddSubject(trimmed);
+        const hours = creditHours.trim() === '' ? null : Number(creditHours);
+        if (hours !== null && (Number.isNaN(hours) || hours < 1 || hours > 12)) {
+            setError('Credit hours must be between 1 and 12.');
+            return;
         }
 
-        setSubjectName('');
-        setSuccessMsg(`Created folder "${trimmed}".`);
-        setTimeout(() => setSuccessMsg(''), 2500);
+        setSubmitting(true);
+        try {
+            await onAddSubject(trimmed, hours);
+            setSubjectName('');
+            setCreditHours('');
+            setSuccessMsg(`Created folder "${trimmed}".`);
+            setTimeout(() => setSuccessMsg(''), 2500);
+        } catch (err) {
+            setError(err?.detail || 'Could not create the folder. Please try again.');
+        } finally {
+            setSubmitting(false);
+        }
     };
 
-    const handleDelete = (sub, drillCount) => {
+    const handleDelete = async (sub, drillCount) => {
         const warning =
             drillCount > 0
                 ? `Delete "${sub.name}" and its ${drillCount} saved drill(s)?`
                 : `Delete subject folder "${sub.name}"?`;
 
-        if (window.confirm(warning)) {
-            if (onDeleteSubject) onDeleteSubject(sub.id);
+        if (!window.confirm(warning)) return;
+        setError('');
+        try {
+            await onDeleteSubject(sub.id);
+        } catch (err) {
+            setError(err?.detail || 'Could not delete the folder. Please try again.');
         }
     };
 
@@ -129,29 +147,45 @@ export default function Registration({
                             </div>
                         )}
 
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                                Subject Name <span className="text-rose-500">*</span>
-                            </label>
-                            <input
-                                type="text"
-                                value={subjectName}
-                                onChange={(e) => {
-                                    setSubjectName(e.target.value);
-                                    if (error) setError('');
-                                }}
-                                placeholder="e.g. Data Comm & Networking, Database Systems"
-                                className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
-                            />
+                        <div className="grid grid-cols-3 gap-2">
+                            <div className="col-span-2">
+                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                    Subject Name <span className="text-rose-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    value={subjectName}
+                                    onChange={(e) => {
+                                        setSubjectName(e.target.value);
+                                        if (error) setError('');
+                                    }}
+                                    placeholder="e.g. Data Comm & Networking, Database Systems"
+                                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                    Credit Hours
+                                </label>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    max="12"
+                                    value={creditHours}
+                                    onChange={(e) => setCreditHours(e.target.value)}
+                                    placeholder="Optional"
+                                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
+                                />
+                            </div>
                         </div>
 
                         <button
                             type="submit"
-                            disabled={!subjectName.trim()}
+                            disabled={!subjectName.trim() || submitting}
                             className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                             <FolderPlus className="w-4 h-4" />
-                            <span>Add Subject Folder</span>
+                            <span>{submitting ? 'Adding…' : 'Add Subject Folder'}</span>
                         </button>
                     </form>
 
@@ -231,7 +265,7 @@ export default function Registration({
                                                         <>
                                                             <span>•</span>
                                                             <span
-                                                                className={`font-mono font-bold ${avgScore >= 60 ? 'text-emerald-600' : 'text-rose-600'
+                                                                className={`font-mono font-bold ${avgScore >= passTarget ? 'text-emerald-600' : 'text-rose-600'
                                                                     }`}
                                                             >
                                                                 Avg {avgScore}%

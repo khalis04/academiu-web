@@ -55,7 +55,7 @@ def test_cannot_demote_self(client, fake_db):
     assert client.patch(f"/api/admin/users/{ADMIN_ID}", json={"status": "suspended"}, headers=auth(admin)).status_code == 409
 
 
-def test_reset_progress_keeps_previous_results(client, fake_db):
+def test_reset_progress(client, fake_db):
     register(client)
     student_id = fake_db.tables["users"][0]["user_id"]
     admin = add_admin(fake_db)
@@ -65,10 +65,6 @@ def test_reset_progress_keeps_previous_results(client, fake_db):
     fake_db.tables["subject"] = [{"subject_id": "sub-1", "user_id": student_id, "season_id": "s1", "name": "Math", "credit_hours": 3}]
     fake_db.tables["practice_session"] = [{"session_id": "d1", "user_id": student_id, "season_id": "s1", "subject_id": "sub-1", "status": "submitted"}]
     fake_db.tables["weakness_record"] = [{"weakness_id": "w1", "user_id": student_id, "subject_name": "Math", "type": "calculation", "validated": False}]
-    fake_db.tables["exam_result"] = [
-        {"exam_id": "e1", "user_id": student_id, "subject_name": "Math", "score": 50, "max_score": 100, "source": "previous", "exam_date": "2026-08-14"},
-        {"exam_id": "e2", "user_id": student_id, "subject_name": "Math", "score": 80, "max_score": 100, "source": "system", "exam_date": "2026-10-01"},
-    ]
 
     resp = client.post(f"/api/admin/users/{student_id}/reset-progress", headers=auth(admin))
     assert resp.status_code == 204
@@ -76,7 +72,6 @@ def test_reset_progress_keeps_previous_results(client, fake_db):
     assert fake_db.tables["subject"] == []
     assert fake_db.tables["practice_session"] == []
     assert fake_db.tables["weakness_record"] == []
-    assert [r["source"] for r in fake_db.tables["exam_result"]] == ["previous"]
     assert fake_db.tables["users"][0]["total_stars"] == 0
 
 
@@ -84,14 +79,11 @@ def test_delete_account_and_self_conflict(client, fake_db):
     register(client)
     student_id = fake_db.tables["users"][0]["user_id"]
     admin = add_admin(fake_db)
-    fake_db.tables["exam_result"] = [{"exam_id": "e1", "user_id": student_id, "subject_name": "Math",
-                                      "score": 50, "max_score": 100, "source": "previous", "exam_date": "2026-08-14"}]
 
     assert client.delete(f"/api/admin/users/{ADMIN_ID}", headers=auth(admin)).status_code == 409
 
     resp = client.delete(f"/api/admin/users/{student_id}", headers=auth(admin))
     assert resp.status_code == 204
-    assert fake_db.tables["exam_result"] == []
     assert all(u["user_id"] != student_id for u in fake_db.tables["users"])
     assert fake_db.tables["audit_log"][-1]["action"] == "ACCOUNT_DELETED"
 

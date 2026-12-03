@@ -67,32 +67,3 @@ def performance(user: Annotated[dict[str, Any], Depends(get_current_user)]) -> d
         "accuracyByDay": accuracy_by_day,
         "accuracyBySubject": accuracy_by_subject,
     }
-
-
-@router.get("/achievement")
-def achievement(user: Annotated[dict[str, Any], Depends(get_current_user)]) -> list[dict]:
-    if user["is_guest"]:
-        return []
-    rows = (
-        get_db().table("exam_result")
-        .select("subject_name,score,max_score,source")
-        .eq("user_id", user["user_id"]).execute().data
-    )
-    by_subject: dict[str, dict] = {}
-    for r in rows:
-        pct = (float(r["score"]) / float(r["max_score"]) * 100) if r.get("max_score") else 0
-        bucket = by_subject.setdefault(r["subject_name"], {"previous": [], "system": []})
-        if r["source"] in bucket:
-            bucket[r["source"]].append(pct)
-
-    out = []
-    for subject, bucket in by_subject.items():
-        previous = round(sum(bucket["previous"]) / len(bucket["previous"])) if bucket["previous"] else None
-        system = round(sum(bucket["system"]) / len(bucket["system"])) if bucket["system"] else None
-        out.append({
-            "subject": subject,
-            "previousPercentage": previous,
-            "systemPercentage": system,
-            "difference": (previous - system) if previous is not None and system is not None else None,
-        })
-    return out
