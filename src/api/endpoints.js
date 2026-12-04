@@ -50,13 +50,30 @@ export const verifySubtopic = (files, subtopic) => {
 };
 
 // --- drills ---
-export const createDrill = ({ subjectId, subtopic, format, timerOn, files }) => {
+export const createDrill = ({
+    subjectId,
+    subtopic,
+    format,
+    timerOn,
+    files = [],
+    redoDrillId = null,
+    keptPreviousFiles = []
+}) => {
     const form = new FormData();
     form.append('subjectId', subjectId);
     form.append('subtopic', subtopic);
     form.append('format', format);
     form.append('timerOn', String(timerOn));
+
     files.forEach((file) => form.append('files', file));
+
+    if (redoDrillId) {
+        form.append('redoDrillId', String(redoDrillId));
+    }
+    if (keptPreviousFiles.length > 0) {
+        form.append('keptPreviousFiles', JSON.stringify(keptPreviousFiles));
+    }
+
     return api.post('/api/drills', form, { json: false });
 };
 

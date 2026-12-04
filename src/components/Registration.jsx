@@ -19,7 +19,6 @@ export default function Registration({
     onNavigate = () => { }
 }) {
     const [subjectName, setSubjectName] = useState('');
-    const [creditHours, setCreditHours] = useState('');
     const [error, setError] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -43,17 +42,10 @@ export default function Registration({
             return;
         }
 
-        const hours = creditHours.trim() === '' ? null : Number(creditHours);
-        if (hours !== null && (Number.isNaN(hours) || hours < 1 || hours > 12)) {
-            setError('Credit hours must be between 1 and 12.');
-            return;
-        }
-
         setSubmitting(true);
         try {
-            await onAddSubject(trimmed, hours);
+            await onAddSubject(trimmed, null);
             setSubjectName('');
-            setCreditHours('');
             setSuccessMsg(`Created folder "${trimmed}".`);
             setTimeout(() => setSuccessMsg(''), 2500);
         } catch (err) {
@@ -147,36 +139,20 @@ export default function Registration({
                             </div>
                         )}
 
-                        <div className="grid grid-cols-3 gap-2">
-                            <div className="col-span-2">
-                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                                    Subject Name <span className="text-rose-500">*</span>
-                                </label>
-                                <input
-                                    type="text"
-                                    value={subjectName}
-                                    onChange={(e) => {
-                                        setSubjectName(e.target.value);
-                                        if (error) setError('');
-                                    }}
-                                    placeholder="e.g. Data Comm & Networking, Database Systems"
-                                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                                    Credit Hours
-                                </label>
-                                <input
-                                    type="number"
-                                    min="1"
-                                    max="12"
-                                    value={creditHours}
-                                    onChange={(e) => setCreditHours(e.target.value)}
-                                    placeholder="Optional"
-                                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
-                                />
-                            </div>
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                Subject Name <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={subjectName}
+                                onChange={(e) => {
+                                    setSubjectName(e.target.value);
+                                    if (error) setError('');
+                                }}
+                                placeholder="e.g. Data Comm & Networking, Database Systems"
+                                className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
+                            />
                         </div>
 
                         <button

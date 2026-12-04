@@ -17,7 +17,8 @@ import {
     Swords,
     Sparkles,
     Folder,
-    Flame
+    Flame,
+    Lock
 } from 'lucide-react';
 import { RankCrest } from '../App';
 import { detectSubtopics, verifySubtopic, createDrill, submitDrill } from '../api/endpoints';
@@ -50,6 +51,8 @@ export default function QuestionGenerator({
     const [detecting, setDetecting] = useState(false);
     const [timerOn, setTimerOn] = useState(defaultTimer);
     const [formError, setFormError] = useState('');
+    const [isRedoMode, setIsRedoMode] = useState(false);
+    const [redoDrillId, setRedoDrillId] = useState(null);
 
     // Phases: 'setup' | 'loading' | 'playing' | 'result' | 'review'
     const [phase, setPhase] = useState('setup');
@@ -81,24 +84,49 @@ export default function QuestionGenerator({
         setTimerOn(defaultTimer);
     }, [defaultFormat, defaultTimer, phase]);
 
-    // Redo: prefill subject/subtopic/format and ask for the files again (F-D2).
+    // Redo: prefill subject, subtopic, format, and previous study materials.
     useEffect(() => {
         if (!replayDrillFile) return;
+
         const matching = registeredSubjects.find(
             (s) => s.name.trim().toLowerCase() === (replayDrillFile.topic || '').trim().toLowerCase()
         );
         if (matching) setSelectedSubjectId(matching.id);
+
         setSubtopic(replayDrillFile.subtopic || '');
         setFormat(replayDrillFile.format === 'Fill-in-the-Blank' ? 'Fill-in-the-Blank' : 'MCQ');
-        setAttachedFiles([]);
+
+        let prevFiles = [];
+        if (Array.isArray(replayDrillFile.files) && replayDrillFile.files.length > 0) {
+            prevFiles = replayDrillFile.files.map((f, idx) => ({
+                id: `prev-${Date.now()}-${idx}`,
+                name: f.name,
+                file: f,
+                isPrevious: true
+            }));
+        } else if (replayDrillFile.fileName) {
+            prevFiles = replayDrillFile.fileName
+                .split(/\s*(?:,|\+)\s*/)
+                .map((name) => name.trim())
+                .filter(Boolean)
+                .map((name, idx) => ({
+                    id: `prev-${Date.now()}-${idx}`,
+                    name,
+                    file: null,
+                    isPrevious: true
+                }));
+        }
+
+        setAttachedFiles(prevFiles.slice(0, MAX_FILES));
+        setIsRedoMode(true);
+        setRedoDrillId(replayDrillFile.id || replayDrillFile.drillId || null);
         setSuggestions([]);
         setFormError('');
         setPhase('setup');
         if (onClearReplay) onClearReplay();
     }, [replayDrillFile, onClearReplay, registeredSubjects]);
 
-    // Countdown / count-up while playing, measured from a wall-clock start so a
-    // background tab or a config change cannot drift the clock.
+    // Countdown / count-up while playing.
     useEffect(() => {
         if (phase !== 'playing') return undefined;
         const tick = () => {
@@ -126,6 +154,7 @@ export default function QuestionGenerator({
     };
 
     const runDetect = async (files) => {
+        if (isRedoMode) return;
         const realFiles = files.filter((f) => f.file).map((f) => f.file);
         if (realFiles.length === 0) return;
         setDetecting(true);
@@ -134,7 +163,7 @@ export default function QuestionGenerator({
             const data = await detectSubtopics(realFiles, selectedSubject?.name);
             setSuggestions(data?.subtopics || []);
         } catch {
-            setSuggestions([]); // detection failed: typed box only (F-D5)
+            setSuggestions([]);
         } finally {
             setDetecting(false);
         }
@@ -182,7 +211,15 @@ export default function QuestionGenerator({
                 subtopic: subtopic.trim(),
                 format,
                 timerOn,
-                files: attachedFiles.map((f) => f.file),
+                files: attachedFiles.filter((f) => f.file).map((f) => f.file),
+                ...(isRedoMode && redoDrillId
+                    ? {
+                        redoDrillId,
+                        keptPreviousFiles: attachedFiles
+                            .filter((f) => f.isPrevious)
+                            .map((f) => f.name)
+                    }
+                    : {})
             });
             setDrillId(data.drillId);
             setQuestions(data.questions || []);
@@ -212,9 +249,10 @@ export default function QuestionGenerator({
         setFormError('');
 
         const typedSubtopic = subtopic.trim();
-        if (typedSubtopic && !suggestions.includes(typedSubtopic)) {
+        const realFiles = attachedFiles.filter((f) => f.file).map((f) => f.file);
+        if (!isRedoMode && typedSubtopic && !suggestions.includes(typedSubtopic) && realFiles.length > 0) {
             try {
-                const checked = await verifySubtopic(attachedFiles.map((f) => f.file), typedSubtopic);
+                const checked = await verifySubtopic(realFiles, typedSubtopic);
                 if (checked && checked.exists === false) {
                     setFormError(
                         'This subtopic was not found in the uploaded material. Pick a suggestion or try another name.'
@@ -274,6 +312,8 @@ export default function QuestionGenerator({
         setSuggestions([]);
         setLastResult(null);
         setReview([]);
+        setIsRedoMode(false);
+        setRedoDrillId(null);
         setPhase('setup');
     };
 
@@ -310,10 +350,12 @@ export default function QuestionGenerator({
                 <div className="flex items-center justify-between gap-3 shrink-0">
                     <div>
                         <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">
-                            Match Setup
+                            {isRedoMode ? 'Redo Match Setup' : 'Match Setup'}
                         </h1>
                         <p className="text-xs text-slate-500">
-                            Configure rules and attach study notes
+                            {isRedoMode
+                                ? 'Subject and subtopic are locked for this redo. You can edit format, timer, and study notes.'
+                                : 'Configure rules and attach study notes'}
                         </p>
                     </div>
                 </div>
@@ -335,22 +377,33 @@ export default function QuestionGenerator({
                         <div className="space-y-4">
                             <div>
                                 <div className="flex items-center justify-between mb-1.5">
-                                    <label className="text-xs font-bold text-slate-700">Subject Folder</label>
-                                    <button
-                                        type="button"
-                                        onClick={() => onNavigate('registration')}
-                                        className="text-[11px] font-bold text-[#D8B878] hover:underline"
-                                    >
-                                        + New Folder
-                                    </button>
+                                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                                        Subject Folder
+                                        {isRedoMode && (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-400 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded">
+                                                <Lock className="w-2.5 h-2.5" /> Locked
+                                            </span>
+                                        )}
+                                    </label>
+                                    {!isRedoMode && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onNavigate('registration')}
+                                            className="text-[11px] font-bold text-[#D8B878] hover:underline"
+                                        >
+                                            + New Folder
+                                        </button>
+                                    )}
                                 </div>
                                 <select
                                     value={selectedSubjectId}
+                                    disabled={isRedoMode}
                                     onChange={(e) => {
                                         setSelectedSubjectId(e.target.value);
                                         if (formError) setFormError('');
                                     }}
-                                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none"
+                                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none ${isRedoMode ? 'opacity-60 cursor-not-allowed' : ''
+                                        }`}
                                 >
                                     {registeredSubjects.map((sub) => (
                                         <option key={sub.id} value={sub.id}>
@@ -362,15 +415,22 @@ export default function QuestionGenerator({
 
                             <div>
                                 <div className="flex items-center justify-between mb-1.5">
-                                    <label className="text-xs font-bold text-slate-700">Subtopic Focus</label>
-                                    <span className="text-[11px] text-slate-400">Optional</span>
+                                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                                        Subtopic Focus
+                                        {isRedoMode && (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-400 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded">
+                                                <Lock className="w-2.5 h-2.5" /> Locked
+                                            </span>
+                                        )}
+                                    </label>
+                                    {!isRedoMode && <span className="text-[11px] text-slate-400">Optional</span>}
                                 </div>
-                                {detecting && (
+                                {!isRedoMode && detecting && (
                                     <div className="text-[11px] text-slate-400 mb-1.5">
                                         Detecting subtopics…
                                     </div>
                                 )}
-                                {suggestions.length > 0 && (
+                                {!isRedoMode && suggestions.length > 0 && (
                                     <div className="flex flex-wrap gap-1.5 mb-1.5">
                                         {suggestions.map((name) => (
                                             <button
@@ -390,9 +450,12 @@ export default function QuestionGenerator({
                                 <input
                                     type="text"
                                     value={subtopic}
+                                    disabled={isRedoMode}
+                                    readOnly={isRedoMode}
                                     onChange={(e) => setSubtopic(e.target.value)}
                                     placeholder="e.g. Subnet Masking, 3NF Normalization"
-                                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none"
+                                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none ${isRedoMode ? 'opacity-60 cursor-not-allowed' : ''
+                                        }`}
                                 />
                             </div>
 
@@ -491,6 +554,11 @@ export default function QuestionGenerator({
                                             <div className="flex items-center gap-2 min-w-0">
                                                 <FileText className="w-4 h-4 text-blue-600 shrink-0" />
                                                 <span className="font-semibold text-slate-900 truncate">{item.name}</span>
+                                                {item.isPrevious && (
+                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-400/30 shrink-0">
+                                                        Previous
+                                                    </span>
+                                                )}
                                             </div>
                                             <button
                                                 type="button"
@@ -898,7 +966,7 @@ export default function QuestionGenerator({
                     </div>
                 )}
 
-                {/* RIGHT COLUMN: Expanded Answer Breakdown (from the server review) */}
+                {/* RIGHT COLUMN: Expanded Answer Breakdown */}
                 {isReviewing && lastResult && (
                     <div className="lg:col-span-7 min-h-0 game-card-user rounded-2xl p-5 flex flex-col gap-3">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 shrink-0">
