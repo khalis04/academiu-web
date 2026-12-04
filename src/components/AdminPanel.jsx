@@ -36,12 +36,20 @@ import {
 } from 'lucide-react';
 import { OfficialLogo, RankCrest, DEFAULT_SYSTEM_CONFIG } from '../App';
 import AnnouncementBanner from './AnnouncementBanner';
+import {
+    getAdminUsers,
+    updateAdminUser,
+    resetUserProgress,
+    deleteAccount,
+    getTelemetry,
+    updateConfig,
+    getAuditLogs,
+    exportAuditLogs,
+} from '../api/endpoints';
+import { formatDateTime } from '../api/format';
 import '../game-fit.css';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
-
-const ACCOUNTS_STORAGE_KEY = 'academiu_registered_accounts';
-const AUDIT_LOG_KEY = 'academiu_admin_audit_logs';
 
 const TIER_BAR_PALETTE = {
     Warrior: { bg: 'rgba(217, 119, 6, 0.8)', border: '#F59E0B' },
@@ -53,48 +61,6 @@ const TIER_BAR_PALETTE = {
     Mythic: { bg: 'rgba(168, 85, 247, 0.84)', border: '#C084FC' }
 };
 
-function loadAccounts() {
-    try {
-        const raw = localStorage.getItem(ACCOUNTS_STORAGE_KEY);
-        return raw ? JSON.parse(raw) : [];
-    } catch {
-        return [];
-    }
-}
-
-function saveAccounts(accounts) {
-    localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
-}
-
-function loadUserProgress(email) {
-    if (!email) return null;
-    try {
-        const raw = localStorage.getItem(`academiu_progress_${email}`);
-        return raw ? JSON.parse(raw) : null;
-    } catch {
-        return null;
-    }
-}
-
-function loadAuditLogs() {
-    try {
-        const raw = localStorage.getItem(AUDIT_LOG_KEY);
-        return raw ? JSON.parse(raw) : [];
-    } catch {
-        return [];
-    }
-}
-
-function resolveTierName(stars, tiers = DEFAULT_SYSTEM_CONFIG.tiers) {
-    let current = tiers[0]?.name || 'Warrior';
-    for (let i = 0; i < tiers.length; i++) {
-        if (stars >= Number(tiers[i].min)) {
-            current = tiers[i].name;
-        }
-    }
-    return current;
-}
-
 export default function AdminPanel({
     currentUser,
     systemConfig = DEFAULT_SYSTEM_CONFIG,
@@ -105,8 +71,17 @@ export default function AdminPanel({
     const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'users' | 'rules' | 'broadcast' | 'audit'
     const [tabHistory, setTabHistory] = useState([]);
 
-    const [accounts, setAccounts] = useState(loadAccounts);
-    const [auditLogs, setAuditLogs] = useState(loadAuditLogs);
+    const [users, setUsers] = useState([]);
+    const [auditLogs, setAuditLogs] = useState([]);
+    const [telemetry, setTelemetry] = useState({
+        totalUsers: 0,
+        studentCount: 0,
+        adminCount: 0,
+        suspendedCount: 0,
+        totalDrills: 0,
+        platformAvg: 0,
+        tierCounts: [],
+    });
 
     // Editable draft for Rules & Broadcasts
     const [configDraft, setConfigDraft] = useState(() => ({
@@ -134,26 +109,25 @@ export default function AdminPanel({
         setTimeout(() => setToast(''), 2800);
     };
 
-    const appendAudit = (action, details, severity = 'info') => {
-        const entry = {
-            id: `LOG-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            timestamp: new Date().toLocaleString('en-GB', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit'
-            }),
-            adminEmail: currentUser?.email || 'admin@academiu.com',
-            action,
-            details,
-            severity
-        };
-        const updated = [entry, ...auditLogs].slice(0, 150);
-        setAuditLogs(updated);
-        localStorage.setItem(AUDIT_LOG_KEY, JSON.stringify(updated));
+    // Server data for the admin panel; search and filters are applied locally.
+    const loadAdminData = async () => {
+        const [userList, tel, logs] = await Promise.all([
+            getAdminUsers(),
+            getTelemetry(),
+            getAuditLogs(),
+        ]);
+        setUsers(userList || []);
+        setTelemetry({
+            ...(tel || {}),
+            tierCounts: (tel?.tierCounts || []).map((t) => ({ name: t.tier, count: t.count })),
+        });
+        setAuditLogs(logs || []);
     };
+
+    useEffect(() => {
+        loadAdminData().catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Navigation History
     const navigateTab = (nextTab) => {
@@ -173,66 +147,6 @@ export default function AdminPanel({
     };
 
     const canGoBack = tabHistory.length > 0 || activeTab !== 'overview';
-
-    // Enrich accounts with stored progress telemetry
-    const enrichedUsers = useMemo(() => {
-        const activeTiers = systemConfig?.tiers || DEFAULT_SYSTEM_CONFIG.tiers;
-        return accounts.map((acc) => {
-            const progress = loadUserProgress(acc.email);
-            const stars = progress?.totalStars ?? 0;
-            const history = progress?.matchHistory ?? [];
-            const folders = progress?.registeredSubjects ?? [];
-            const avgScore =
-                history.length > 0
-                    ? Math.round(history.reduce((s, m) => s + (m.score || 0), 0) / history.length)
-                    : 0;
-            const tier = resolveTierName(stars, activeTiers);
-
-            return {
-                ...acc,
-                status: acc.status || 'active',
-                role: acc.role || 'student',
-                stars,
-                tier,
-                drillCount: history.length,
-                folderCount: folders.length,
-                avgScore,
-                seasonName: progress?.currentSeason?.name || 'Not Started'
-            };
-        });
-    }, [accounts, systemConfig]);
-
-    // Platform-wide Telemetry
-    const telemetry = useMemo(() => {
-        const totalUsers = enrichedUsers.length;
-        const students = enrichedUsers.filter((u) => u.role !== 'admin');
-        const admins = enrichedUsers.filter((u) => u.role === 'admin');
-        const suspended = enrichedUsers.filter((u) => u.status === 'suspended');
-        const totalDrills = enrichedUsers.reduce((sum, u) => sum + u.drillCount, 0);
-
-        const activePlayers = enrichedUsers.filter((u) => u.drillCount > 0);
-        const platformAvg =
-            activePlayers.length > 0
-                ? Math.round(
-                    activePlayers.reduce((sum, u) => sum + u.avgScore, 0) / activePlayers.length
-                )
-                : 0;
-
-        const tierCounts = (systemConfig?.tiers || DEFAULT_SYSTEM_CONFIG.tiers).map((t) => ({
-            name: t.name,
-            count: students.filter((s) => s.tier === t.name).length
-        }));
-
-        return {
-            totalUsers,
-            studentCount: students.length,
-            adminCount: admins.length,
-            suspendedCount: suspended.length,
-            totalDrills,
-            platformAvg,
-            tierCounts
-        };
-    }, [enrichedUsers, systemConfig]);
 
     // Bar Chart Data & Options for Student Rank Distribution
     const rankChartData = useMemo(() => {
@@ -314,7 +228,7 @@ export default function AdminPanel({
     // Filtered Users
     const filteredUsers = useMemo(() => {
         const q = userSearch.trim().toLowerCase();
-        return enrichedUsers.filter((u) => {
+        return users.filter((u) => {
             if (roleFilter === 'student' && u.role !== 'student') return false;
             if (roleFilter === 'admin' && u.role !== 'admin') return false;
             if (roleFilter === 'suspended' && u.status !== 'suspended') return false;
@@ -325,7 +239,7 @@ export default function AdminPanel({
                 (u.tier || '').toLowerCase().includes(q)
             );
         });
-    }, [enrichedUsers, userSearch, roleFilter]);
+    }, [users, userSearch, roleFilter]);
 
     // Filtered Audit Logs
     const filteredLogs = useMemo(() => {
@@ -340,25 +254,19 @@ export default function AdminPanel({
     }, [auditLogs, auditFilter]);
 
     // --- USER MODERATION ACTIONS ---
-    const handleToggleSuspend = (target) => {
+    const handleToggleSuspend = async (target) => {
         if (target.email.toLowerCase() === currentUser?.email?.toLowerCase()) return;
         const nextStatus = target.status === 'suspended' ? 'active' : 'suspended';
-        const updated = accounts.map((acc) =>
-            acc.email.toLowerCase() === target.email.toLowerCase()
-                ? { ...acc, status: nextStatus }
-                : acc
-        );
-        setAccounts(updated);
-        saveAccounts(updated);
-        appendAudit(
-            nextStatus === 'suspended' ? 'USER_SUSPENDED' : 'USER_REACTIVATED',
-            `${target.name} (${target.email}) set to ${nextStatus.toUpperCase()}.`,
-            nextStatus === 'suspended' ? 'warn' : 'info'
-        );
-        showToast(`${target.name} is now ${nextStatus}.`);
+        try {
+            await updateAdminUser(target.id, { status: nextStatus });
+            showToast(`${target.name} is now ${nextStatus}.`);
+            loadAdminData().catch(() => {});
+        } catch (err) {
+            showToast(err?.detail || 'Could not update the user.');
+        }
     };
 
-    const handleToggleRole = (target) => {
+    const handleToggleRole = async (target) => {
         if (target.email.toLowerCase() === currentUser?.email?.toLowerCase()) return;
         const nextRole = target.role === 'admin' ? 'student' : 'admin';
         if (
@@ -368,22 +276,16 @@ export default function AdminPanel({
         ) {
             return;
         }
-        const updated = accounts.map((acc) =>
-            acc.email.toLowerCase() === target.email.toLowerCase()
-                ? { ...acc, role: nextRole }
-                : acc
-        );
-        setAccounts(updated);
-        saveAccounts(updated);
-        appendAudit(
-            'ROLE_UPDATED',
-            `${target.email} role changed to ${nextRole.toUpperCase()}.`,
-            'warn'
-        );
-        showToast(`Updated ${target.name} to ${nextRole}.`);
+        try {
+            await updateAdminUser(target.id, { role: nextRole });
+            showToast(`Updated ${target.name} to ${nextRole}.`);
+            loadAdminData().catch(() => {});
+        } catch (err) {
+            showToast(err?.detail || 'Could not update the role.');
+        }
     };
 
-    const handleResetProgress = (target) => {
+    const handleResetProgress = async (target) => {
         if (
             !window.confirm(
                 `Reset all stars, streaks, folders, and drill history for ${target.name}?`
@@ -391,17 +293,16 @@ export default function AdminPanel({
         ) {
             return;
         }
-        localStorage.removeItem(`academiu_progress_${target.email}`);
-        setAccounts([...accounts]);
-        appendAudit(
-            'PROGRESS_RESET',
-            `Cleared season progress and drill vault for ${target.email}.`,
-            'warn'
-        );
-        showToast(`Reset progress for ${target.name}.`);
+        try {
+            await resetUserProgress(target.id);
+            showToast(`Reset progress for ${target.name}.`);
+            loadAdminData().catch(() => {});
+        } catch (err) {
+            showToast(err?.detail || 'Could not reset the progress.');
+        }
     };
 
-    const handleDeleteAccount = (target) => {
+    const handleDeleteAccount = async (target) => {
         if (target.email.toLowerCase() === currentUser?.email?.toLowerCase()) return;
         if (
             !window.confirm(
@@ -410,18 +311,13 @@ export default function AdminPanel({
         ) {
             return;
         }
-        const updated = accounts.filter(
-            (acc) => acc.email.toLowerCase() !== target.email.toLowerCase()
-        );
-        localStorage.removeItem(`academiu_progress_${target.email}`);
-        setAccounts(updated);
-        saveAccounts(updated);
-        appendAudit(
-            'USER_DELETED',
-            `Permanently deleted account ${target.email}.`,
-            'danger'
-        );
-        showToast(`Deleted ${target.email}.`);
+        try {
+            await deleteAccount(target.id);
+            showToast(`Deleted ${target.email}.`);
+            loadAdminData().catch(() => {});
+        } catch (err) {
+            showToast(err?.detail || 'Could not delete the account.');
+        }
     };
 
     // --- RULE ENGINE ACTIONS ---
@@ -435,7 +331,7 @@ export default function AdminPanel({
         });
     };
 
-    const handleSaveRules = (e) => {
+    const handleSaveRules = async (e) => {
         e.preventDefault();
 
         const sortedTiers = configDraft.tiers.map((t, idx) => ({
@@ -458,55 +354,97 @@ export default function AdminPanel({
             countdownMinutes: Math.max(1, Number(configDraft.countdownMinutes) || 5)
         };
 
-        if (onUpdateConfig) onUpdateConfig(nextConfig);
-        appendAudit(
-            'RULES_UPDATED',
-            `Pass: ${nextConfig.passTarget}%, Win Streak: ${nextConfig.winStreakTrigger}x, Loss Penalty: ${nextConfig.lossStreakTrigger}x, Min Q: ${nextConfig.minQuestions}, Timer: ${nextConfig.countdownMinutes}m.`,
-            'info'
-        );
-        showToast('System rules saved and applied live.');
+        // The backend stores tier names and minimums only: strip the colour classes.
+        const payload = {
+            passTarget: nextConfig.passTarget,
+            winStreakTrigger: nextConfig.winStreakTrigger,
+            lossStreakTrigger: nextConfig.lossStreakTrigger,
+            minQuestions: nextConfig.minQuestions,
+            countdownMinutes: nextConfig.countdownMinutes,
+            announcement: systemConfig.announcement || '',
+            maintenanceMode: Boolean(systemConfig.maintenanceMode),
+            tiers: sortedTiers.map(({ name, min }) => ({ name, min }))
+        };
+
+        try {
+            await updateConfig(payload);
+            if (onUpdateConfig) onUpdateConfig(nextConfig);
+            showToast('System rules saved and applied live.');
+            loadAdminData().catch(() => {});
+        } catch (err) {
+            showToast(err?.detail || 'Could not save the rules.');
+        }
     };
 
-    const handleResetRules = () => {
+    const handleResetRules = async () => {
         if (!window.confirm('Restore all rank thresholds and drill rules to defaults?')) return;
         const nextConfig = {
             ...DEFAULT_SYSTEM_CONFIG,
             announcement: systemConfig.announcement || '',
             maintenanceMode: Boolean(systemConfig.maintenanceMode)
         };
-        setConfigDraft(nextConfig);
-        if (onUpdateConfig) onUpdateConfig(nextConfig);
-        appendAudit('RULES_RESET', 'Restored rank thresholds and streak rules to defaults.', 'warn');
-        showToast('Default system rules restored.');
+        const payload = {
+            passTarget: nextConfig.passTarget,
+            winStreakTrigger: nextConfig.winStreakTrigger,
+            lossStreakTrigger: nextConfig.lossStreakTrigger,
+            minQuestions: nextConfig.minQuestions,
+            countdownMinutes: nextConfig.countdownMinutes,
+            announcement: nextConfig.announcement,
+            maintenanceMode: nextConfig.maintenanceMode,
+            tiers: nextConfig.tiers.map(({ name, min }) => ({ name, min }))
+        };
+        try {
+            await updateConfig(payload);
+            setConfigDraft(nextConfig);
+            if (onUpdateConfig) onUpdateConfig(nextConfig);
+            showToast('Default system rules restored.');
+            loadAdminData().catch(() => {});
+        } catch (err) {
+            showToast(err?.detail || 'Could not restore the defaults.');
+        }
     };
 
     // --- BROADCAST & MAINTENANCE ACTIONS ---
-    const handleSaveBroadcast = (e) => {
+    const publishConfig = async (nextConfig) => {
+        const payload = {
+            passTarget: nextConfig.passTarget,
+            winStreakTrigger: nextConfig.winStreakTrigger,
+            lossStreakTrigger: nextConfig.lossStreakTrigger,
+            minQuestions: nextConfig.minQuestions,
+            countdownMinutes: nextConfig.countdownMinutes,
+            announcement: nextConfig.announcement || '',
+            maintenanceMode: Boolean(nextConfig.maintenanceMode),
+            tiers: (nextConfig.tiers || []).map(({ name, min }) => ({ name, min }))
+        };
+        try {
+            await updateConfig(payload);
+            if (onUpdateConfig) onUpdateConfig(nextConfig);
+            return true;
+        } catch (err) {
+            showToast(err?.detail || 'Could not publish the settings.');
+            return false;
+        }
+    };
+
+    const handleSaveBroadcast = async (e) => {
         e.preventDefault();
         const nextConfig = {
             ...systemConfig,
             announcement: configDraft.announcement.trim(),
             maintenanceMode: Boolean(configDraft.maintenanceMode)
         };
-        if (onUpdateConfig) onUpdateConfig(nextConfig);
-        appendAudit(
-            'BROADCAST_UPDATED',
-            `Maintenance: ${nextConfig.maintenanceMode ? 'ON' : 'OFF'} | Banner: "${nextConfig.announcement || 'Cleared'
-            }"`,
-            nextConfig.maintenanceMode ? 'danger' : 'info'
-        );
-        showToast('Broadcast & Maintenance settings published.');
+        const ok = await publishConfig(nextConfig);
+        if (ok) showToast('Broadcast & Maintenance settings published.');
     };
 
-    const handleClearAnnouncement = () => {
+    const handleClearAnnouncement = async () => {
         const nextConfig = { ...systemConfig, announcement: '' };
         setConfigDraft((prev) => ({ ...prev, announcement: '' }));
-        if (onUpdateConfig) onUpdateConfig(nextConfig);
-        appendAudit('ANNOUNCEMENT_CLEARED', 'Cleared global announcement banner.', 'info');
-        showToast('Announcement banner cleared.');
+        const ok = await publishConfig(nextConfig);
+        if (ok) showToast('Announcement banner cleared.');
     };
 
-    const handleToggleMaintenanceImmediate = () => {
+    const handleToggleMaintenanceImmediate = async () => {
         const nextMode = !configDraft.maintenanceMode;
         setConfigDraft((prev) => ({ ...prev, maintenanceMode: nextMode }));
         const nextConfig = {
@@ -514,35 +452,28 @@ export default function AdminPanel({
             announcement: configDraft.announcement.trim(),
             maintenanceMode: nextMode
         };
-        if (onUpdateConfig) onUpdateConfig(nextConfig);
-        appendAudit(
-            nextMode ? 'MAINTENANCE_ENABLED' : 'MAINTENANCE_DISABLED',
-            nextMode
-                ? 'Locked Front Page student login & guest access.'
-                : 'Re-opened Front Page for student access.',
-            nextMode ? 'danger' : 'info'
-        );
-        showToast(nextMode ? 'Maintenance Mode ENABLED.' : 'Maintenance Mode DISABLED.');
+        const ok = await publishConfig(nextConfig);
+        if (ok) showToast(nextMode ? 'Maintenance Mode ENABLED.' : 'Maintenance Mode DISABLED.');
     };
 
     // --- AUDIT LOG ACTIONS ---
-    const handleClearAuditLogs = () => {
-        if (!window.confirm('Clear all recorded Admin audit logs?')) return;
-        setAuditLogs([]);
-        localStorage.removeItem(AUDIT_LOG_KEY);
-        showToast('Audit log cleared.');
-    };
+    // The log is append-only on the server: there is no clear endpoint (D5).
 
-    const handleExportAuditJson = () => {
-        const blob = new Blob([JSON.stringify(auditLogs, null, 2)], {
-            type: 'application/json'
-        });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `clutchup-arena-audit-${Date.now()}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
+    const handleExportAuditJson = async () => {
+        try {
+            const data = await exportAuditLogs();
+            const blob = new Blob([JSON.stringify(data || [], null, 2)], {
+                type: 'application/json'
+            });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `clutchup-arena-audit-${Date.now()}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            showToast(err?.detail || 'Could not export the audit log.');
+        }
     };
 
     const adminMenu = [
@@ -703,7 +634,7 @@ export default function AdminPanel({
                                             Platform Accuracy
                                         </span>
                                         <div className="text-2xl font-black font-mono text-emerald-400">
-                                            {telemetry.platformAvg}%
+                                            {telemetry.platformAvg ?? 0}%
                                         </div>
                                         <span className="text-[10px] text-[#A9B8D6]">
                                             Target: {systemConfig.passTarget}%
@@ -802,7 +733,7 @@ export default function AdminPanel({
                                                         <span className="text-[10px] font-mono font-black text-[#F5D78E]">
                                                             {log.action}
                                                         </span>
-                                                        <span className="text-[10px] text-[#A9B8D6]">{log.timestamp}</span>
+                                                        <span className="text-[10px] text-[#A9B8D6]">{formatDateTime(log.timestamp)}</span>
                                                     </div>
                                                     <p className="text-[11px] text-[#D6DEF0] truncate">{log.details}</p>
                                                 </div>
@@ -907,7 +838,7 @@ export default function AdminPanel({
                                                             </div>
                                                             <div className="text-[11px] text-[#A9B8D6] truncate">
                                                                 {u.email} • {u.tier} ({u.stars}★) • {u.drillCount} Drills • Avg{' '}
-                                                                {u.avgScore}% • Season: {u.seasonName}
+                                                                {u.avgScore ?? 0}% • Season: {u.seasonName || 'Not Started'}
                                                             </div>
                                                         </div>
                                                     </div>
@@ -1386,16 +1317,6 @@ export default function AdminPanel({
                                         <Download className="w-3.5 h-3.5" />
                                         <span className="hidden sm:inline">Export</span>
                                     </button>
-
-                                    <button
-                                        type="button"
-                                        disabled={auditLogs.length === 0}
-                                        onClick={handleClearAuditLogs}
-                                        className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-xs font-bold text-rose-200 inline-flex items-center gap-1.5 disabled:opacity-35"
-                                    >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        <span className="hidden sm:inline">Clear</span>
-                                    </button>
                                 </div>
                             </div>
 
@@ -1432,7 +1353,7 @@ export default function AdminPanel({
                                                 </div>
 
                                                 <span className="text-[10px] font-mono text-[#A9B8D6] shrink-0">
-                                                    {log.timestamp}
+                                                    {formatDateTime(log.timestamp)}
                                                 </span>
                                             </div>
                                         ))}

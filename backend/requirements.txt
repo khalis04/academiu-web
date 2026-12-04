@@ -1,0 +1,16 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+supabase>=2.10
+PyJWT>=2.9
+bcrypt>=4.2
+google-auth>=2.36
+google-genai>=1.0
+PyMuPDF>=1.24
+python-pptx>=1.0
+# lxml 6.2.1 has no cp314 Windows wheel and fails to build; 6.2.0 does. Drop this pin when a newer wheel ships.
+lxml<6.2.1
+python-multipart>=0.0.12
+slowapi>=0.1.9
+python-dotenv>=1.0
+pytest>=8.3
+httpx>=0.27

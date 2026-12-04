@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { User, Mail, Clock, CheckCircle2, Shield, RotateCcw, Save, Lock, LogIn } from 'lucide-react';
+import { User, Mail, Clock, CheckCircle2, Shield, RotateCcw, Save, Lock, LogIn, AlertCircle } from 'lucide-react';
+import { updateProfile, changePassword, updatePreferences } from '../api/endpoints';
 
-export default function SettingsTab({ user, isGuest = false, onRequireSignIn, onNavigate }) {
+export default function SettingsTab({ user, isGuest = false, preferences, onPreferencesSaved, onRequireSignIn, onNavigate, onProfileUpdated }) {
     const [username, setUsername] = useState(user?.name || 'Player');
     const [email, setEmail] = useState(user?.email || 'you@example.com');
-    const [defaultFormat, setDefaultFormat] = useState('MCQ');
-    const [defaultTimer, setDefaultTimer] = useState(true);
-    const [dailyReminder, setDailyReminder] = useState(true);
+    const [defaultFormat, setDefaultFormat] = useState(preferences?.defaultFormat || 'MCQ');
+    const [defaultTimer, setDefaultTimer] = useState(preferences?.defaultTimer !== false);
+    const [dailyReminder, setDailyReminder] = useState(preferences?.dailyReminder !== false);
+    const [currentPassword, setCurrentPassword] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [error, setError] = useState('');
     const [savedToast, setSavedToast] = useState(false);
+    const [saving, setSaving] = useState(false);
 
     useEffect(() => {
         if (user && !isGuest) {
@@ -15,6 +21,13 @@ export default function SettingsTab({ user, isGuest = false, onRequireSignIn, on
             setEmail(user.email || '');
         }
     }, [user, isGuest]);
+
+    useEffect(() => {
+        if (!preferences) return;
+        setDefaultFormat(preferences.defaultFormat || 'MCQ');
+        setDefaultTimer(preferences.defaultTimer !== false);
+        setDailyReminder(preferences.dailyReminder !== false);
+    }, [preferences]);
 
     if (isGuest) {
         return (
@@ -53,18 +66,77 @@ export default function SettingsTab({ user, isGuest = false, onRequireSignIn, on
         );
     }
 
-    const handleSave = (e) => {
+    const handleSave = async (e) => {
         e.preventDefault();
-        setSavedToast(true);
-        setTimeout(() => setSavedToast(false), 3000);
+        setError('');
+        setSavedToast(false);
+
+        const cleanName = username.trim();
+        const cleanEmail = email.trim();
+        if (!cleanName) {
+            setError('Please enter your name.');
+            return;
+        }
+        if (!cleanEmail.includes('@')) {
+            setError('Please enter a valid email address.');
+            return;
+        }
+        if (newPassword) {
+            if (!currentPassword) {
+                setError('Enter your current password to set a new one.');
+                return;
+            }
+            if (newPassword.length < 6) {
+                setError('Password must be at least 6 characters long.');
+                return;
+            }
+            if (newPassword !== confirmPassword) {
+                setError('Passwords do not match.');
+                return;
+            }
+        }
+
+        setSaving(true);
+        try {
+            if (cleanName !== (user?.name || '') || cleanEmail !== (user?.email || '')) {
+                const updated = await updateProfile({ name: cleanName, email: cleanEmail });
+                if (onProfileUpdated) onProfileUpdated(updated);
+            }
+            const nextPreferences = { defaultFormat, defaultTimer, dailyReminder };
+            await updatePreferences(nextPreferences);
+            if (onPreferencesSaved) onPreferencesSaved(nextPreferences);
+            if (newPassword) {
+                await changePassword({ currentPassword, newPassword });
+                setCurrentPassword('');
+                setNewPassword('');
+                setConfirmPassword('');
+            }
+            setSavedToast(true);
+            setTimeout(() => setSavedToast(false), 3000);
+        } catch (err) {
+            setError(err?.detail || 'Could not save. Please try again.');
+        } finally {
+            setSaving(false);
+        }
     };
 
-    const handleReset = () => {
-        setDefaultFormat('MCQ');
-        setDefaultTimer(true);
-        setDailyReminder(true);
-        setSavedToast(true);
-        setTimeout(() => setSavedToast(false), 3000);
+    const handleReset = async () => {
+        const next = { defaultFormat: 'MCQ', defaultTimer: true, dailyReminder: true };
+        setDefaultFormat(next.defaultFormat);
+        setDefaultTimer(next.defaultTimer);
+        setDailyReminder(next.dailyReminder);
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setError('');
+        try {
+            await updatePreferences(next);
+            if (onPreferencesSaved) onPreferencesSaved(next);
+            setSavedToast(true);
+            setTimeout(() => setSavedToast(false), 3000);
+        } catch (err) {
+            setError(err?.detail || 'Could not reset. Please try again.');
+        }
     };
 
     return (
@@ -81,6 +153,13 @@ export default function SettingsTab({ user, isGuest = false, onRequireSignIn, on
                     </div>
                 )}
             </div>
+
+            {error && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2 shrink-0">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                </div>
+            )}
 
             <form onSubmit={handleSave} className="flex-1 min-h-0 flex flex-col gap-3">
                 <div className="game-fit-body grid grid-cols-1 lg:grid-cols-3 gap-3 content-start lg:content-stretch">
@@ -178,10 +257,22 @@ export default function SettingsTab({ user, isGuest = false, onRequireSignIn, on
                             <Shield className="w-4 h-4" /> Security
                         </h2>
                         <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">Current Password</label>
+                            <input
+                                type="password"
+                                value={currentPassword}
+                                onChange={(e) => setCurrentPassword(e.target.value)}
+                                placeholder="Required to change password"
+                                className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm focus:outline-none"
+                            />
+                        </div>
+                        <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1.5">New Password</label>
                             <input
                                 type="password"
-                                placeholder="••••••••"
+                                value={newPassword}
+                                onChange={(e) => setNewPassword(e.target.value)}
+                                placeholder="Leave empty to keep current"
                                 className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm focus:outline-none"
                             />
                         </div>
@@ -189,7 +280,9 @@ export default function SettingsTab({ user, isGuest = false, onRequireSignIn, on
                             <label className="block text-xs font-bold text-slate-700 mb-1.5">Confirm Password</label>
                             <input
                                 type="password"
-                                placeholder="••••••••"
+                                value={confirmPassword}
+                                onChange={(e) => setConfirmPassword(e.target.value)}
+                                placeholder="Repeat new password"
                                 className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm focus:outline-none"
                             />
                         </div>
@@ -206,9 +299,10 @@ export default function SettingsTab({ user, isGuest = false, onRequireSignIn, on
                     </button>
                     <button
                         type="submit"
-                        className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+                        disabled={saving}
+                        className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                        <Save className="w-3.5 h-3.5" /> Save Changes
+                        <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save Changes'}
                     </button>
                 </div>
             </form>

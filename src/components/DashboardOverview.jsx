@@ -27,12 +27,15 @@ export default function DashboardOverview({
     rankInfo,
     matchHistory = [],
     currentSeason,
+    passTarget = 60,
+    weakTopics = [],
     onUpdateSeason,
     onStartNewSeason,
     onNavigate = () => { }
 }) {
     const [editingSeason, setEditingSeason] = useState(false);
     const [showLadderModal, setShowLadderModal] = useState(false);
+    const [seasonError, setSeasonError] = useState('');
 
     const initialParts = getSeasonDurationParts(currentSeason);
     const [seasonNameDraft, setSeasonNameDraft] = useState(currentSeason?.name || '');
@@ -45,38 +48,42 @@ export default function DashboardOverview({
             totalDrills > 0
                 ? Math.round(matchHistory.reduce((sum, m) => sum + m.score, 0) / totalDrills)
                 : 0;
-        const weakDrills = matchHistory.filter((m) => m.score < 60);
-        const uniqueWeakTopics = Array.from(
-            new Set(weakDrills.map((m) => (m.topic || '').trim()).filter(Boolean))
-        );
+        // Weak topics come from the API (F-D6) so the rule lives in one place.
+        const uniqueWeakTopics = weakTopics.filter(Boolean);
 
         return {
             totalDrills,
             avgScore,
-            weakCount: weakDrills.length,
+            weakCount: uniqueWeakTopics.length,
             uniqueWeakTopics
         };
-    }, [matchHistory]);
+    }, [matchHistory, weakTopics]);
 
     const openSeasonEditor = () => {
         const parts = getSeasonDurationParts(currentSeason);
         setSeasonNameDraft(currentSeason?.name || '');
         setYearsDraft(parts.years);
         setMonthsDraft(parts.months);
+        setSeasonError('');
         setEditingSeason(true);
     };
 
-    const handleSaveSeason = (e) => {
+    const handleSaveSeason = async (e) => {
         e.preventDefault();
         if (!seasonNameDraft.trim()) return;
-        if (onUpdateSeason) {
-            onUpdateSeason({
-                name: seasonNameDraft,
-                durationYears: yearsDraft,
-                durationMonths: monthsDraft
-            });
+        setSeasonError('');
+        try {
+            if (onUpdateSeason) {
+                await onUpdateSeason({
+                    name: seasonNameDraft,
+                    durationYears: yearsDraft,
+                    durationMonths: monthsDraft
+                });
+            }
+            setEditingSeason(false);
+        } catch (err) {
+            setSeasonError(err?.detail || 'Could not save the season. Please try again.');
         }
-        setEditingSeason(false);
     };
 
     const allTiers = rankInfo?.allTiers || [];
@@ -181,6 +188,11 @@ export default function DashboardOverview({
                                 >
                                     <X className="w-3 h-3" />
                                 </button>
+                                {seasonError && (
+                                    <span className="w-full text-[10px] font-bold text-rose-400">
+                                        {seasonError}
+                                    </span>
+                                )}
                             </form>
                         ) : null}
                     </div>
@@ -355,7 +367,7 @@ export default function DashboardOverview({
                             <div className="flex items-center gap-1.5">
                                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                                 <span className="text-[10px] font-black uppercase tracking-widest text-rose-300">
-                                    Weak Topics (&lt; 60%)
+                                    Weak Topics (&lt; {passTarget}%)
                                 </span>
                             </div>
                             <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-rose-600/80 text-white">
@@ -531,7 +543,7 @@ export default function DashboardOverview({
                                 {stats.avgScore}%
                             </div>
                             <div className="text-[10px] font-bold uppercase text-emerald-100/80 mt-0.5">
-                                Pass Target 60%
+                                Pass Target {passTarget}%
                             </div>
                         </div>
                     </div>

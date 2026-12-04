@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Frontend environment
+.env
+.env.*
+!.env.example
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -22,3 +27,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Python backend
+backend/.env
+backend/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

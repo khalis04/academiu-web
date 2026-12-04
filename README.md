@@ -1,16 +1,40 @@
-# React + Vite
+# Academiu
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + Vite frontend for the ClutchUp Arena study app. The backend (FastAPI + Supabase) lives in `backend/` — its PRD is `backend/docs/Academiu_Backend_PRD.md` and the API reference is `backend/docs/api.md`.
 
-Currently, two official plugins are available:
+## Run frontend + backend together
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+**Backend** (terminal 1):
+```powershell
+cd backend
+venv\Scripts\activate
+uvicorn app.main:app --reload
+```
 
-## React Compiler
+**Frontend** (terminal 2):
+```powershell
+npm install
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Create a local `.env` in the repo root (gitignored):
+```
+VITE_API_URL=http://localhost:8000
+VITE_GOOGLE_CLIENT_ID=<same Google Client ID as the backend>
+```
 
-## Expanding the Oxlint configuration
+## Scripts
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Vite dev server on http://localhost:5173 |
+| `npm run build` | Production build |
+| `npm run lint` | oxlint |
+| `npm run preview` | Preview the production build |
+
+## Notes
+
+- Auth token lives in `localStorage` under `academiu_token`; everything else comes from the API.
+- **Progress saved by the old localStorage-only GUI is not moved to the server.** Users of the old version start fresh (0 stars, no folders) after this update.
+- Guests and the admin "Student Preview" show a built-in read-only sample dataset (`src/api/demoData.js`) and cannot save anything.
+- The frontend has no secrets: only the API address and the public Google Client ID in `.env`.
