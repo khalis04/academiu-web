@@ -105,6 +105,25 @@ export const deleteWeaknessRecord = (id) => api.delete(`/api/weakness-records/${
 // --- reports ---
 export const getPerformanceReport = () => api.get('/api/reports/performance');
 
+// --- leaderboard ---
+export const getLeaderboardSubjects = () => api.get('/api/leaderboard/subjects');
+export const getGlobalLeaderboard = (limit = 20) =>
+    api.get(`/api/leaderboard/global?limit=${limit}`);
+export const getSubjectLeaderboard = (subjectName, limit = 20) =>
+    api.get(`/api/leaderboard/subject/${encodeURIComponent(subjectName)}?limit=${limit}`);
+export const getFriendsLeaderboard = () => api.get('/api/leaderboard/friends');
+
+// --- friends ---
+export const getFriends = () => api.get('/api/friends');
+export const searchStudents = (query) =>
+    api.get(`/api/friends/search?q=${encodeURIComponent(query)}`);
+export const sendFriendRequest = (identifier) =>
+    api.post('/api/friends/request', { identifier });
+export const acceptFriendRequest = (friendshipId) =>
+    api.post(`/api/friends/${friendshipId}/accept`, {});
+export const removeFriendship = (friendshipId) =>
+    api.delete(`/api/friends/${friendshipId}`);
+
 // --- admin ---
 export const getAdminUsers = (params = {}) => {
     const query = new URLSearchParams();
