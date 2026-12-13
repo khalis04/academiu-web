@@ -73,6 +73,7 @@ export default function Registration({
     passTarget = 60,
     onAddSubject,
     onDeleteSubject,
+    onSelectBookForGenerator,
     onNavigate = () => { }
 }) {
     const [subjectName, setSubjectName] = useState('');
@@ -165,6 +166,14 @@ export default function Registration({
             await onDeleteSubject(sub.id);
         } catch (err) {
             setError(err?.detail || 'Could not delete the folder. Please try again.');
+        }
+    };
+
+    const handleBookClick = (sub) => {
+        if (onSelectBookForGenerator) {
+            onSelectBookForGenerator(sub);
+        } else {
+            onNavigate('generator');
         }
     };
 
@@ -369,13 +378,13 @@ export default function Registration({
                                                     {/* 3D Maroon Hardcover Book */}
                                                     <button
                                                         type="button"
-                                                        onClick={() => onNavigate('generator')}
+                                                        onClick={() => handleBookClick(sub)}
                                                         title={
                                                             mastered
-                                                                ? `${sub.name} — Mastered Subject!`
-                                                                : sub.name
+                                                                ? `${sub.name} — Mastered Subject! Click to select in Question Generator`
+                                                                : `${sub.name} — Click to select in Question Generator`
                                                         }
-                                                        className={`group relative z-10 w-full h-full rounded-l-md rounded-r-xl border-r-[5px] border-b-[4px] border-[#EFE6D5] hover:-translate-y-1 transition-all flex overflow-hidden text-center ${mastered
+                                                        className={`group relative z-10 w-full h-full rounded-l-md rounded-r-xl border-r-[5px] border-b-[4px] border-[#EFE6D5] hover:-translate-y-1 transition-all flex overflow-hidden text-center cursor-pointer ${mastered
                                                             ? 'bg-gradient-to-br from-[#9C3149] via-[#7A2036] to-[#571223] ring-2 ring-[#F5D78E] shadow-[0_0_24px_rgba(245,215,142,0.48)]'
                                                             : 'bg-gradient-to-br from-[#88283E] to-[#63192B] shadow-[0_10px_20px_rgba(3,9,24,0.55)]'
                                                             }`}

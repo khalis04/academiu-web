@@ -231,6 +231,7 @@ export default function App() {
   const [winStreak, setWinStreak] = useState(0);
   const [lossStreak, setLossStreak] = useState(0);
 
+  const [preselectedSubject, setPreselectedSubject] = useState(null);
   const [replayDrillFile, setReplayDrillFile] = useState(null);
   const [rankUpData, setRankUpData] = useState(null);
 
@@ -395,6 +396,7 @@ export default function App() {
     setCurrentSeason(null);
     setArchivedSeasons([]);
     setShowNewSeasonModal(false);
+    setPreselectedSubject(null);
     setReplayDrillFile(null);
     setTabHistory([]);
     setActiveTab('dashboard');
@@ -409,6 +411,7 @@ export default function App() {
     setRegisteredSubjects([]);
     setMatchHistory([]);
     setWeaknesses([]);
+    setPreselectedSubject(null);
     setReplayDrillFile(null);
     setTabHistory([]);
     setShowNewSeasonModal(false);
@@ -503,10 +506,11 @@ export default function App() {
     }
   };
 
-  const navigateToTab = (nextTab, { clearReplay = false } = {}) => {
+  const navigateToTab = (nextTab, { clearReplay = false, clearPreselected = false } = {}) => {
     if (nextTab === activeTab) return;
     setTabHistory((prev) => [...prev, activeTab]);
     if (clearReplay) setReplayDrillFile(null);
+    if (clearPreselected) setPreselectedSubject(null);
     setActiveTab(nextTab);
   };
 
@@ -522,13 +526,23 @@ export default function App() {
     }
   };
 
+  const handleSelectBookForGenerator = (subjectFolder) => {
+    setReplayDrillFile(null);
+    setPreselectedSubject(subjectFolder);
+    navigateToTab('generator');
+  };
+
   const handleReplaySavedFile = (drillFile) => {
+    setPreselectedSubject(null);
     setReplayDrillFile(drillFile);
     navigateToTab('generator');
   };
 
   const handleSelectTab = (id) => {
-    navigateToTab(id, { clearReplay: id === 'generator' });
+    navigateToTab(id, {
+      clearReplay: id === 'generator',
+      clearPreselected: id === 'generator'
+    });
   };
 
   if (!isAuthenticated) {
@@ -629,6 +643,7 @@ export default function App() {
             passTarget={systemConfig.passTarget}
             onAddSubject={handleAddSubjectFolder}
             onDeleteSubject={handleDeleteSubjectFolder}
+            onSelectBookForGenerator={handleSelectBookForGenerator}
             onNavigate={(tab) => navigateToTab(tab)}
           />
         )}
@@ -637,6 +652,8 @@ export default function App() {
           <QuestionGenerator
             rankInfo={rankInfo}
             registeredSubjects={registeredSubjects}
+            preselectedSubject={preselectedSubject}
+            onClearPreselectedSubject={() => setPreselectedSubject(null)}
             replayDrillFile={replayDrillFile}
             onClearReplay={() => setReplayDrillFile(null)}
             onCompleteDrill={handleCompleteDrill}

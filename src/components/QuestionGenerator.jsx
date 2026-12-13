@@ -30,6 +30,8 @@ const ALLOWED_EXTENSIONS = ['.pdf', '.pptx', '.txt'];
 export default function QuestionGenerator({
     rankInfo,
     registeredSubjects = [],
+    preselectedSubject = null,
+    onClearPreselectedSubject,
     replayDrillFile,
     onClearReplay,
     onCompleteDrill,
@@ -70,6 +72,36 @@ export default function QuestionGenerator({
 
     const selectedSubject = registeredSubjects.find((s) => s.id === selectedSubjectId);
     const isReadyToStart = Boolean(selectedSubjectId) && attachedFiles.length > 0;
+
+    // Auto-fill Choose subject when user clicks a book/folder (stays on setup, does not enter arena)
+    useEffect(() => {
+        if (!preselectedSubject) return;
+
+        const targetTitle =
+            typeof preselectedSubject === 'string'
+                ? preselectedSubject
+                : preselectedSubject?.name || preselectedSubject?.title || '';
+        const targetId =
+            typeof preselectedSubject === 'object' ? preselectedSubject?.id : null;
+
+        const matched = registeredSubjects.find((s) => {
+            if (targetId && String(s.id) === String(targetId)) return true;
+            return (s.name || '').trim().toLowerCase() === targetTitle.trim().toLowerCase();
+        });
+
+        if (matched) {
+            setSelectedSubjectId(matched.id);
+        }
+
+        setIsRedoMode(false);
+        setRedoDrillId(null);
+        setFormError('');
+        setPhase('setup');
+
+        if (onClearPreselectedSubject) {
+            onClearPreselectedSubject();
+        }
+    }, [preselectedSubject, registeredSubjects, onClearPreselectedSubject]);
 
     // Keep the subject selection valid as folders change.
     useEffect(() => {
@@ -352,7 +384,7 @@ export default function QuestionGenerator({
     }
 
     // -----------------------------------------------------------------
-    // PHASE 1: SETUP
+    // PHASE 1: SETUP (SUBTOPIC AFTER MATERIAL UPLOAD)
     // -----------------------------------------------------------------
     if (phase === 'setup') {
         const slots = Array.from({ length: MAX_FILES }, (_, idx) => attachedFiles[idx] || null);
@@ -435,59 +467,6 @@ export default function QuestionGenerator({
                                 </div>
 
                                 <div className="shrink-0">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] flex items-center gap-1.5">
-                                            <span>
-                                                Subtopic Focus{' '}
-                                                {!isRedoMode && (
-                                                    <span className="font-normal text-[#A9B8D6]">(Optional)</span>
-                                                )}
-                                            </span>
-                                            {isRedoMode && (
-                                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded">
-                                                    <Lock className="w-2.5 h-2.5" /> Locked
-                                                </span>
-                                            )}
-                                        </label>
-                                    </div>
-
-                                    {!isRedoMode && detecting && (
-                                        <div className="text-[10px] text-[#D8B878] mb-1">
-                                            Detecting subtopics from notes…
-                                        </div>
-                                    )}
-
-                                    {!isRedoMode && suggestions.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 mb-1 max-h-10 overflow-y-auto game-scroll">
-                                            {suggestions.map((name) => (
-                                                <button
-                                                    key={name}
-                                                    type="button"
-                                                    onClick={() => setSubtopic(name)}
-                                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition ${subtopic === name
-                                                        ? 'bg-[#2C4B94] text-[#FAF6EE] border-[#D8B878]'
-                                                        : 'bg-[#0B1938] text-[#A9B8D6] border-[#D8B878]/25 hover:border-[#D8B878]/60'
-                                                        }`}
-                                                >
-                                                    {name}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    <input
-                                        type="text"
-                                        value={subtopic}
-                                        disabled={isRedoMode}
-                                        readOnly={isRedoMode}
-                                        onChange={(e) => setSubtopic(e.target.value)}
-                                        placeholder="e.g. Subnet Masking, 3NF Normalization"
-                                        className={`w-full px-3 py-2 rounded-xl bg-[#0B1938] border border-[#D8B878]/40 text-xs sm:text-sm text-[#FAF6EE] placeholder:text-[#7F92B8] focus:outline-none focus:border-[#D8B878] ${isRedoMode ? 'opacity-60 cursor-not-allowed' : ''
-                                            }`}
-                                    />
-                                </div>
-
-                                <div className="shrink-0">
                                     <label className="block text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] mb-1">
                                         Question Format
                                     </label>
@@ -559,21 +538,17 @@ export default function QuestionGenerator({
                                 </div>
                             </div>
 
-                            {/* CARD 2: Load your notes */}
+                            {/* CARD 2: Load your notes & Subtopic Focus */}
                             <div className="rounded-xl bg-[#10244D]/90 border border-[#D8B878]/30 p-3.5 flex flex-col justify-between gap-2 min-h-0 overflow-hidden">
-                                <div className="flex items-center gap-2 shrink-0">
-                                    <span className="w-5 h-5 rounded-full bg-[#D8B878] text-[#09152E] text-[11px] font-black flex items-center justify-center shrink-0">
-                                        2
-                                    </span>
-                                    <h2 className="text-sm sm:text-base font-black text-[#FAF6EE] leading-tight">
-                                        Load your notes
-                                    </h2>
-                                </div>
-
-                                <div className="flex items-center justify-between shrink-0">
-                                    <label className="text-[11px] sm:text-xs font-extrabold text-[#FAF6EE]">
-                                        Study Materials
-                                    </label>
+                                <div className="flex items-center justify-between gap-2 shrink-0">
+                                    <div className="flex items-center gap-2">
+                                        <span className="w-5 h-5 rounded-full bg-[#D8B878] text-[#09152E] text-[11px] font-black flex items-center justify-center shrink-0">
+                                            2
+                                        </span>
+                                        <h2 className="text-sm sm:text-base font-black text-[#FAF6EE] leading-tight">
+                                            Load your notes &amp; subtopic
+                                        </h2>
+                                    </div>
                                     <span className="text-[11px] font-semibold text-[#A9B8D6]">
                                         {attachedFiles.length} attached
                                     </span>
@@ -587,7 +562,7 @@ export default function QuestionGenerator({
                                     }}
                                     onDragLeave={() => setIsDragging(false)}
                                     onDrop={handleDropFiles}
-                                    className={`flex-1 min-h-[100px] flex flex-col items-center justify-center border border-dashed rounded-xl px-4 py-2.5 cursor-pointer transition text-center ${isDragging
+                                    className={`flex-1 min-h-[76px] flex flex-col items-center justify-center border border-dashed rounded-xl px-4 py-2 cursor-pointer transition text-center ${isDragging
                                         ? 'border-[#F5D78E] bg-[#18346E]/80'
                                         : attachedFiles.length > 0
                                             ? 'border-[#D8B878]/75 bg-[#0D1F44]/85 hover:border-[#D8B878]'
@@ -595,9 +570,9 @@ export default function QuestionGenerator({
                                         }`}
                                 >
                                     {attachedFiles.length > 0 ? (
-                                        <FileCheck className="w-6 h-6 text-[#D8B878] mb-1" />
+                                        <FileCheck className="w-5 h-5 text-[#D8B878] mb-0.5" />
                                     ) : (
-                                        <Upload className="w-6 h-6 text-[#D8B878] mb-1" />
+                                        <Upload className="w-5 h-5 text-[#D8B878] mb-0.5" />
                                     )}
 
                                     <span className="text-xs sm:text-sm font-black text-[#FAF6EE] leading-tight">
@@ -606,11 +581,11 @@ export default function QuestionGenerator({
                                             : 'Drop or click to upload notes'}
                                     </span>
 
-                                    <span className="text-[10px] sm:text-[11px] text-[#A9B8D6] mt-0.5">
+                                    <span className="text-[10px] text-[#A9B8D6]">
                                         PDF, PPTX, TXT · max 10 MB each · 5 files
                                     </span>
 
-                                    <div className="mt-1.5 inline-flex items-center gap-2 text-[10px] sm:text-[11px] text-[#C8D4EB]">
+                                    <div className="mt-1 inline-flex items-center gap-2 text-[10px] text-[#C8D4EB]">
                                         <span className="px-2.5 py-0.5 rounded bg-[#E5E7EB] text-[#111827] font-semibold shadow-sm">
                                             Choose Files
                                         </span>
@@ -637,7 +612,7 @@ export default function QuestionGenerator({
                                             <div
                                                 key={item.id}
                                                 title={item.name}
-                                                className="relative group rounded-lg bg-[#09152E] border border-[#D8B878]/60 px-2 py-1.5 flex items-center justify-between gap-1 min-w-0"
+                                                className="relative group rounded-lg bg-[#09152E] border border-[#D8B878]/60 px-2 py-1 flex items-center justify-between gap-1 min-w-0"
                                             >
                                                 <span className="text-[10px] font-bold text-[#FAF6EE] truncate">
                                                     {item.name}
@@ -659,7 +634,7 @@ export default function QuestionGenerator({
                                                 key={`slot-${idx}`}
                                                 type="button"
                                                 onClick={() => fileInputRef.current?.click()}
-                                                className="rounded-lg bg-[#0B1938]/55 border border-dashed border-[#A9B8D6]/30 hover:border-[#D8B878]/50 py-1.5 px-1 text-center text-[10px] font-semibold text-[#8FA2C7] transition"
+                                                className="rounded-lg bg-[#0B1938]/55 border border-dashed border-[#A9B8D6]/30 hover:border-[#D8B878]/50 py-1 px-1 text-center text-[10px] font-semibold text-[#8FA2C7] transition"
                                             >
                                                 Slot {idx + 1}
                                             </button>
@@ -667,7 +642,63 @@ export default function QuestionGenerator({
                                     )}
                                 </div>
 
-                                <p className="text-[10px] sm:text-[11px] font-bold text-[#F5B041] leading-tight shrink-0">
+                                {/* Subtopic Focus right after material upload */}
+                                <div className="shrink-0 space-y-1">
+                                    <label className="block text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] flex items-center gap-1.5">
+                                        <span>
+                                            Subtopic Focus{' '}
+                                            {!isRedoMode && (
+                                                <span className="font-normal text-[#A9B8D6]">(Optional)</span>
+                                            )}
+                                        </span>
+                                        {isRedoMode && (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded">
+                                                <Lock className="w-2.5 h-2.5" /> Locked
+                                            </span>
+                                        )}
+                                    </label>
+
+                                    {!isRedoMode && detecting && (
+                                        <div className="text-[10px] text-[#D8B878]">
+                                            Detecting subtopics from notes…
+                                        </div>
+                                    )}
+
+                                    {!isRedoMode && suggestions.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 max-h-9 overflow-y-auto game-scroll">
+                                            {suggestions.map((name) => (
+                                                <button
+                                                    key={name}
+                                                    type="button"
+                                                    onClick={() => setSubtopic(name)}
+                                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition ${subtopic === name
+                                                        ? 'bg-[#2C4B94] text-[#FAF6EE] border-[#D8B878]'
+                                                        : 'bg-[#0B1938] text-[#A9B8D6] border-[#D8B878]/25 hover:border-[#D8B878]/60'
+                                                        }`}
+                                                >
+                                                    {name}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <input
+                                        type="text"
+                                        value={subtopic}
+                                        disabled={isRedoMode}
+                                        readOnly={isRedoMode}
+                                        onChange={(e) => setSubtopic(e.target.value)}
+                                        placeholder={
+                                            attachedFiles.length > 0
+                                                ? 'e.g. Subnet Masking, 3NF Normalization'
+                                                : 'Upload notes first to detect subtopics, or type one...'
+                                        }
+                                        className={`w-full px-3 py-1.5 rounded-xl bg-[#0B1938] border border-[#D8B878]/40 text-xs sm:text-sm text-[#FAF6EE] placeholder:text-[#7F92B8] focus:outline-none focus:border-[#D8B878] ${isRedoMode ? 'opacity-60 cursor-not-allowed' : ''
+                                            }`}
+                                    />
+                                </div>
+
+                                <p className="text-[10px] font-bold text-[#F5B041] leading-tight shrink-0">
                                     Do not upload private or personal documents.
                                 </p>
                             </div>
