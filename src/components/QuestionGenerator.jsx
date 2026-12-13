@@ -539,7 +539,7 @@ export default function QuestionGenerator({
                             </div>
 
                             {/* CARD 2: Load your notes & Subtopic Focus */}
-                            <div className="rounded-xl bg-[#10244D]/90 border border-[#D8B878]/30 p-3.5 flex flex-col justify-between gap-2 min-h-0 overflow-hidden">
+                            <div className="rounded-xl bg-[#10244D]/90 border border-[#D8B878]/30 p-3 flex flex-col justify-between gap-2 min-h-0 overflow-hidden">
                                 <div className="flex items-center justify-between gap-2 shrink-0">
                                     <div className="flex items-center gap-2">
                                         <span className="w-5 h-5 rounded-full bg-[#D8B878] text-[#09152E] text-[11px] font-black flex items-center justify-center shrink-0">
@@ -562,7 +562,7 @@ export default function QuestionGenerator({
                                     }}
                                     onDragLeave={() => setIsDragging(false)}
                                     onDrop={handleDropFiles}
-                                    className={`flex-1 min-h-[76px] flex flex-col items-center justify-center border border-dashed rounded-xl px-4 py-2 cursor-pointer transition text-center ${isDragging
+                                    className={`flex-1 min-h-[104px] flex flex-col items-center justify-center border border-dashed rounded-xl px-4 py-3 cursor-pointer transition text-center ${isDragging
                                         ? 'border-[#F5D78E] bg-[#18346E]/80'
                                         : attachedFiles.length > 0
                                             ? 'border-[#D8B878]/75 bg-[#0D1F44]/85 hover:border-[#D8B878]'
@@ -570,9 +570,9 @@ export default function QuestionGenerator({
                                         }`}
                                 >
                                     {attachedFiles.length > 0 ? (
-                                        <FileCheck className="w-5 h-5 text-[#D8B878] mb-0.5" />
+                                        <FileCheck className="w-6 h-6 text-[#D8B878] mb-1 shrink-0" />
                                     ) : (
-                                        <Upload className="w-5 h-5 text-[#D8B878] mb-0.5" />
+                                        <Upload className="w-6 h-6 text-[#D8B878] mb-1 shrink-0" />
                                     )}
 
                                     <span className="text-xs sm:text-sm font-black text-[#FAF6EE] leading-tight">
@@ -581,11 +581,11 @@ export default function QuestionGenerator({
                                             : 'Drop or click to upload notes'}
                                     </span>
 
-                                    <span className="text-[10px] text-[#A9B8D6]">
+                                    <span className="text-[10px] text-[#A9B8D6] mt-0.5">
                                         PDF, PPTX, TXT · max 10 MB each · 5 files
                                     </span>
 
-                                    <div className="mt-1 inline-flex items-center gap-2 text-[10px] text-[#C8D4EB]">
+                                    <div className="mt-2 inline-flex items-center gap-2 text-[10px] text-[#C8D4EB]">
                                         <span className="px-2.5 py-0.5 rounded bg-[#E5E7EB] text-[#111827] font-semibold shadow-sm">
                                             Choose Files
                                         </span>
@@ -643,8 +643,8 @@ export default function QuestionGenerator({
                                 </div>
 
                                 {/* Subtopic Focus right after material upload */}
-                                <div className="shrink-0 space-y-1">
-                                    <label className="block text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] flex items-center gap-1.5">
+                                <div className="shrink-0 flex flex-col gap-1">
+                                    <label className="text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] flex items-center gap-1.5">
                                         <span>
                                             Subtopic Focus{' '}
                                             {!isRedoMode && (
@@ -665,15 +665,15 @@ export default function QuestionGenerator({
                                     )}
 
                                     {!isRedoMode && suggestions.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 max-h-9 overflow-y-auto game-scroll">
+                                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto game-scroll p-1.5 rounded-xl bg-[#09152E]/85 border border-[#D8B878]/25">
                                             {suggestions.map((name) => (
                                                 <button
                                                     key={name}
                                                     type="button"
                                                     onClick={() => setSubtopic(name)}
-                                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition ${subtopic === name
-                                                        ? 'bg-[#2C4B94] text-[#FAF6EE] border-[#D8B878]'
-                                                        : 'bg-[#0B1938] text-[#A9B8D6] border-[#D8B878]/25 hover:border-[#D8B878]/60'
+                                                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border leading-snug text-left transition ${subtopic === name
+                                                        ? 'bg-[#2C4B94] text-[#FAF6EE] border-[#D8B878] shadow-sm'
+                                                        : 'bg-[#0E2046] text-[#DCE6F8] border-[#D8B878]/30 hover:border-[#D8B878]/70 hover:bg-[#142C5E]'
                                                         }`}
                                                 >
                                                     {name}
