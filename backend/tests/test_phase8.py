@@ -31,7 +31,12 @@ def test_change_password(client):
     ok = client.put("/api/me/password", json={"currentPassword": "secret1", "newPassword": "secret2"}, headers=headers)
     assert ok.status_code == 204
 
-    wrong = client.put("/api/me/password", json={"currentPassword": "nope", "newPassword": "secret3"}, headers=headers)
+    # Changing the password revokes tokens issued before the change.
+    assert client.get("/api/me", headers=headers).status_code == 401
+
+    fresh = client.post("/api/auth/login", json={"email": "ann@example.com", "password": "secret2"}).json()["token"]
+    wrong = client.put("/api/me/password", json={"currentPassword": "nope", "newPassword": "secret3"},
+                       headers={"Authorization": f"Bearer {fresh}"})
     assert wrong.status_code == 400
 
 

@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import time
+import zipfile
 
 import pymupdf as fitz
 from fastapi import HTTPException, UploadFile, status
@@ -10,14 +11,47 @@ from google import genai
 from google.genai import errors
 from pptx import Presentation
 
-from . import config
+from . import config, observability
 from .schemas import GeneratedQuestions
 
 logger = logging.getLogger("academiu")
 
 MAX_FILES = 5
 MAX_BYTES = 10 * 1024 * 1024
+MAX_EXTRACT_CHARS = 200_000
+MAX_PDF_PAGES = 300
+MAX_ZIP_ENTRIES = 2_000
+MAX_UNCOMPRESSED = 100 * 1024 * 1024
 MAX_CHARS = 15000
+
+
+def _read_limited(f: UploadFile) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = f.file.read(64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_BYTES:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"{(f.filename or 'file')} is larger than 10 MB",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _check_magic(name: str, content: bytes) -> None:
+    if name.endswith(".pdf") and not content.startswith(b"%PDF-"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unreadable file: not a valid PDF")
+    if name.endswith(".pptx") and not content.startswith(b"PK\x03\x04"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unreadable file: not a valid PPTX")
+    if name.endswith(".txt"):
+        try:
+            content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unreadable file: TXT must be UTF-8")
 
 
 def read_uploaded(files: list[UploadFile]) -> str:
@@ -29,11 +63,16 @@ def read_uploaded(files: list[UploadFile]) -> str:
         name = (f.filename or "").lower()
         if not (name.endswith(".pdf") or name.endswith(".pptx") or name.endswith(".txt")):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Only .pdf, .pptx and .txt files are allowed")
-        content = f.file.read()
-        if len(content) > MAX_BYTES:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Each file must be at most 10 MB")
-        parts.append(extract_text(f.filename or "", content))
-    return "\n".join(parts)
+        content = _read_limited(f)
+        _check_magic(name, content)
+        try:
+            parts.append(extract_text(f.filename or "", content))
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Unreadable upload: %s", f.filename)
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unreadable file")
+    return "\n".join(parts)[:MAX_EXTRACT_CHARS]
 
 
 def extract_text(filename: str, content: bytes) -> str:
@@ -41,16 +80,42 @@ def extract_text(filename: str, content: bytes) -> str:
     if lower.endswith(".pdf"):
         doc = fitz.open(stream=content, filetype="pdf")
         try:
-            return "\n".join(page.get_text() for page in doc)
+            if doc.page_count > MAX_PDF_PAGES:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    f"PDF has more than {MAX_PDF_PAGES} pages",
+                )
+            out: list[str] = []
+            chars = 0
+            for page in doc:
+                text = page.get_text()
+                out.append(text)
+                chars += len(text)
+                if chars >= MAX_EXTRACT_CHARS:
+                    break
+            return "".join(out)[:MAX_EXTRACT_CHARS]
         finally:
             doc.close()
     if lower.endswith(".pptx"):
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_ZIP_ENTRIES:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "PPTX has too many embedded files")
+            if sum(entry.file_size for entry in entries) > MAX_UNCOMPRESSED:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "PPTX expands beyond the allowed size")
         prs = Presentation(io.BytesIO(content))
-        return "\n".join(
-            shape.text for slide in prs.slides for shape in slide.shapes if shape.has_text_frame
-        )
+        out = []
+        chars = 0
+        for slide in prs.slides:
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    out.append(shape.text)
+                    chars += len(shape.text)
+                    if chars >= MAX_EXTRACT_CHARS:
+                        return "".join(out)[:MAX_EXTRACT_CHARS]
+        return "".join(out)[:MAX_EXTRACT_CHARS]
     if lower.endswith(".txt"):
-        return content.decode("utf-8", errors="replace")
+        return content.decode("utf-8")[:MAX_EXTRACT_CHARS]
     raise ValueError("Unsupported file type")
 
 
@@ -103,13 +168,17 @@ def _ask(prompt: str) -> str:
                 logger.warning("Gemini model %s is gone, skipping it from now on", model)
             elif e.code in (429, 500, 503, 504):
                 _busy_until[model] = time.monotonic() + BUSY_COOLDOWN
+                observability.report_ai_failure(f"Gemini {e.code} on {model}")
                 logger.warning("Gemini %s on %s, trying next model", e.code, model)
             else:
+                observability.report_ai_failure(f"Gemini {e.code} on {model}")
                 logger.warning("Gemini error %s on %s: %s", e.code, model, e.message)
                 raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The AI request failed, check the server log")
         except Exception:
+            observability.report_ai_failure("Gemini call failed")
             logger.exception("Gemini call failed")
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The AI request failed, check the server log")
+    observability.report_ai_failure("All AI models busy")
     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The AI is busy, try again in a minute")
 
 

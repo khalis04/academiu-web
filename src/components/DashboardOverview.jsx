@@ -243,7 +243,7 @@ export default function DashboardOverview({
                             </span>
                         </div>
 
-                        <div className="flex-1 min-h-0 p-3 flex flex-col justify-between gap-2">
+                        <div className="flex-1 min-h-0 p-2.5 flex flex-col justify-between gap-1.5">
                             <div className="space-y-1.5">
                                 <div className="flex items-center gap-2">
                                     <div className="w-8 h-8 rounded-lg bg-[#07122B] border border-[#D8B878]/60 flex items-center justify-center shrink-0">
@@ -263,18 +263,46 @@ export default function DashboardOverview({
                                     </div>
                                 </div>
 
-                                <div className="w-full h-2.5 rounded-full bg-[#07122B] border border-white/15 overflow-hidden">
+                                <div className="w-full h-2 rounded-full bg-[#07122B] border border-white/15 overflow-hidden">
                                     <div
                                         className="h-full rounded-full bg-gradient-to-r from-[#D8B878] to-[#F7DC94] transition-all duration-500"
                                         style={{ width: `${rankInfo?.progressPct ?? 0}%` }}
                                     />
+                                </div>
+
+                                {/* Drill Star Scoring Rules */}
+                                <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-center">
+                                    <div className="rounded-lg bg-[#07122B]/85 border border-[#D8B878]/25 py-1 px-1">
+                                        <div className="text-[10px] font-mono font-black text-[#FAF6EE] leading-tight">
+                                            {passTarget}%
+                                        </div>
+                                        <div className="text-[9px] font-extrabold text-[#F5D78E] leading-tight mt-0.5">
+                                            1 STAR
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg bg-[#07122B]/85 border border-[#D8B878]/25 py-1 px-1">
+                                        <div className="text-[10px] font-mono font-black text-[#FAF6EE] leading-tight">
+                                            80%
+                                        </div>
+                                        <div className="text-[9px] font-extrabold text-[#F5D78E] leading-tight mt-0.5">
+                                            2 STARS
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg bg-[#07122B]/85 border border-[#D8B878]/45 py-1 px-1">
+                                        <div className="text-[10px] font-mono font-black text-[#FAF6EE] leading-tight">
+                                            100%
+                                        </div>
+                                        <div className="text-[9px] font-extrabold text-[#F5D78E] leading-tight mt-0.5">
+                                            3 STARS
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
                             <button
                                 type="button"
                                 onClick={() => setShowLadderModal(true)}
-                                className="w-full py-1.5 px-2.5 rounded-lg bg-gradient-to-b from-[#234A99] to-[#15316E] border border-[#93B8FF]/40 border-b-[3px] border-b-[#071433] hover:brightness-110 active:translate-y-0.5 flex items-center justify-center gap-1.5 text-[11px] font-black text-[#FAF6EE] transition"
+                                className="w-full py-1.5 px-2.5 rounded-lg bg-gradient-to-b from-[#234A99] to-[#15316E] border border-[#93B8FF]/40 border-b-[3px] border-b-[#071433] hover:brightness-110 active:translate-y-0.5 flex items-center justify-center gap-1.5 text-[11px] font-black text-[#FAF6EE] transition shrink-0"
                             >
                                 <ListOrdered className="w-3.5 h-3.5 text-[#F5D78E]" />
                                 <span>7-Tier Ladder</span>
@@ -380,7 +408,7 @@ export default function DashboardOverview({
                                 <div className="flex-1 flex flex-col items-center justify-center text-center gap-1 text-emerald-300">
                                     <CheckCircle2 className="w-5 h-5 shrink-0" />
                                     <span className="text-[11px] font-bold leading-snug">
-                                        All completed topics are above 60%!
+                                        All completed topics are above {passTarget}%!
                                     </span>
                                 </div>
                             ) : (

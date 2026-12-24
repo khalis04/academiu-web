@@ -1,7 +1,7 @@
 """Subject folders of the current season."""
 from datetime import datetime, timezone
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -62,13 +62,13 @@ def create_subject(body: SubjectCreate, user: Annotated[dict[str, Any], Depends(
 
 
 @router.patch("/{subject_id}")
-def update_subject(subject_id: str, body: SubjectCreate, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+def update_subject(subject_id: UUID, body: SubjectCreate, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
     rows = (
         get_db().table("subject").update({
             "name": body.name.strip(),
             "credit_hours": body.credit_hours,
         })
-        .eq("subject_id", subject_id).eq("user_id", user["user_id"]).execute().data
+        .eq("subject_id", str(subject_id)).eq("user_id", user["user_id"]).execute().data
     )
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
@@ -76,10 +76,10 @@ def update_subject(subject_id: str, body: SubjectCreate, user: Annotated[dict[st
 
 
 @router.delete("/{subject_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_subject(subject_id: str, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+def delete_subject(subject_id: UUID, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
     rows = (
         get_db().table("subject").delete()
-        .eq("subject_id", subject_id).eq("user_id", user["user_id"]).execute().data
+        .eq("subject_id", str(subject_id)).eq("user_id", user["user_id"]).execute().data
     )
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")

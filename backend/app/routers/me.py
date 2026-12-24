@@ -1,10 +1,11 @@
 """Current user profile, preferences and password."""
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from .. import security
 from ..db import get_db
+from ..ratelimit import PASSWORD_LIMIT, limiter
 from ..schemas import MeResponse, PasswordUpdate, PreferencesUpdate, ProfileUpdate
 from ..scoring import tier_info
 from ..security import get_current_user, require_student
@@ -96,16 +97,32 @@ def update_profile(body: ProfileUpdate, user: Annotated[dict[str, Any], Depends(
 
 
 @router.put("/api/me/password", status_code=status.HTTP_204_NO_CONTENT)
-def change_password(body: PasswordUpdate, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+@limiter.limit(PASSWORD_LIMIT)
+def change_password(request: Request, body: PasswordUpdate, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
     db = get_db()
-    row = db.table("users").select("password_hash").eq("user_id", user["user_id"]).limit(1).execute().data
+    row = db.table("users").select("password_hash,token_version").eq("user_id", user["user_id"]).limit(1).execute().data
     if not row:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Account not found")
     if not row[0].get("password_hash"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Google accounts cannot change their password here")
     if not security.verify_password(body.current_password, row[0]["password_hash"]):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
-    db.table("users").update({"password_hash": security.hash_password(body.new_password)}).eq("user_id", user["user_id"]).execute()
+    db.table("users").update({
+        "password_hash": security.hash_password(body.new_password),
+        "token_version": int(row[0].get("token_version", 0)) + 1,
+    }).eq("user_id", user["user_id"]).execute()
+    return None
+
+
+@router.post("/api/me/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_all(user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+    db = get_db()
+    rows = db.table("users").select("token_version").eq("user_id", user["user_id"]).limit(1).execute().data
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Account not found")
+    db.table("users").update({
+        "token_version": int(rows[0].get("token_version", 0)) + 1,
+    }).eq("user_id", user["user_id"]).execute()
     return None
 
 

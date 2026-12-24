@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 
 from .. import security
 from ..db import get_db
-from ..ratelimit import limiter
+from ..ratelimit import LOGIN_LIMIT, PUBLIC_AUTH_LIMIT, REGISTER_LIMIT, limiter
 from ..schemas import (
     AdminStepResponse,
     AdminVerifyRequest,
@@ -42,7 +42,7 @@ def user_out(row: dict, is_guest: bool = False) -> dict:
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-@limiter.limit("5/minute")
+@limiter.limit(REGISTER_LIMIT)
 def register(request: Request, body: RegisterRequest) -> dict:
     if security.maintenance_on():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Maintenance mode is on")
@@ -80,13 +80,13 @@ def register(request: Request, body: RegisterRequest) -> dict:
 
 
 @router.post("/login", response_model=AuthResponse | AdminStepResponse)
-@limiter.limit("5/minute")
+@limiter.limit(LOGIN_LIMIT)
 def login(request: Request, body: LoginRequest) -> dict:
     email = body.email.strip().lower()
     db = get_db()
     rows = (
         db.table("users")
-        .select("user_id,user_name,user_email,password_hash,role,status,auth_provider")
+        .select("user_id,user_name,user_email,password_hash,role,status,auth_provider,token_version")
         .eq("user_email", email)
         .limit(1)
         .execute()
@@ -105,12 +105,13 @@ def login(request: Request, body: LoginRequest) -> dict:
         pending = security.create_token(user["user_id"], "admin", "admin_pending", PENDING_TTL)
         return {"step": "google_required", "pending_token": pending}
 
-    token = security.create_token(user["user_id"], "student", "full", STUDENT_TTL)
+    token = security.create_token(user["user_id"], "student", "full", STUDENT_TTL, user.get("token_version", 0))
     return {"token": token, "user": user_out(user)}
 
 
 @router.post("/guest", response_model=AuthResponse)
-def guest() -> dict:
+@limiter.limit(PUBLIC_AUTH_LIMIT)
+def guest(request: Request) -> dict:
     if security.maintenance_on():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Maintenance mode is on")
     token = security.create_token("guest", "student", "guest", STUDENT_TTL)
@@ -118,7 +119,8 @@ def guest() -> dict:
 
 
 @router.post("/google", response_model=AuthResponse)
-def google_login(body: GoogleLoginRequest) -> dict:
+@limiter.limit(PUBLIC_AUTH_LIMIT)
+def google_login(request: Request, body: GoogleLoginRequest) -> dict:
     claims = security.verify_google_token(body.id_token)
     email = (claims.get("email") or "").strip().lower()
     if "@" not in email:
@@ -127,7 +129,7 @@ def google_login(body: GoogleLoginRequest) -> dict:
     db = get_db()
     rows = (
         db.table("users")
-        .select("user_id,user_name,user_email,role,status,auth_provider")
+        .select("user_id,user_name,user_email,role,status,auth_provider,token_version")
         .eq("user_email", email)
         .limit(1)
         .execute()
@@ -136,7 +138,7 @@ def google_login(body: GoogleLoginRequest) -> dict:
     user = rows[0] if rows else None
 
     if user and user["role"] == "admin":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin accounts must use the admin sign-in")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account cannot sign in here")
     if user and user["status"] == "suspended":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Account suspended")
     if security.maintenance_on():
@@ -154,12 +156,13 @@ def google_login(body: GoogleLoginRequest) -> dict:
             "created_at": datetime.now(timezone.utc).isoformat(),
         }).execute().data[0]
 
-    token = security.create_token(user["user_id"], "student", "full", STUDENT_TTL)
+    token = security.create_token(user["user_id"], "student", "full", STUDENT_TTL, user.get("token_version", 0))
     return {"token": token, "user": user_out(user)}
 
 
 @router.post("/admin/google-verify", response_model=AuthResponse)
-def admin_google_verify(body: AdminVerifyRequest) -> dict:
+@limiter.limit(PUBLIC_AUTH_LIMIT)
+def admin_google_verify(request: Request, body: AdminVerifyRequest) -> dict:
     pending = security.decode_token(body.pending_token)
     if pending.get("scope") != "admin_pending" or pending.get("role") != "admin":
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Admin verification required")
@@ -170,7 +173,7 @@ def admin_google_verify(body: AdminVerifyRequest) -> dict:
     db = get_db()
     rows = (
         db.table("users")
-        .select("user_id,user_name,user_email,role,status,auth_provider")
+        .select("user_id,user_name,user_email,role,status,auth_provider,token_version")
         .eq("user_id", pending["sub"])
         .limit(1)
         .execute()
@@ -185,7 +188,7 @@ def admin_google_verify(body: AdminVerifyRequest) -> dict:
     if email != user["user_email"].strip().lower():
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Google account does not match the admin email")
 
-    token = security.create_token(user["user_id"], "admin", "full", ADMIN_TTL)
+    token = security.create_token(user["user_id"], "admin", "full", ADMIN_TTL, user.get("token_version", 0))
     return {"token": token, "user": user_out(user)}
 
 

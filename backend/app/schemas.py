@@ -17,7 +17,7 @@ class RegisterRequest(CamelModel):
     @classmethod
     def bcrypt_limit(cls, value: str) -> str:
         if len(value.encode()) > 72:
-            raise ValueError("Password is too long")
+            raise ValueError("Password is too long; bcrypt accepts at most 72 bytes")
         return value
 
 
@@ -134,11 +134,11 @@ class GeneratedQuestions(CamelModel):
 
 class DrillAnswer(CamelModel):
     question_id: str
-    answer: str = ""
+    answer: str = Field(default="", max_length=2000)
 
 
 class DrillSubmit(CamelModel):
-    answers: list[DrillAnswer]
+    answers: list[DrillAnswer] = Field(max_length=100)
     time_spent_seconds: int = Field(ge=0)
     auto_submitted: bool = False
 
@@ -208,6 +208,13 @@ class ProfileUpdate(CamelModel):
 class PasswordUpdate(CamelModel):
     current_password: str = Field(min_length=1, max_length=72)
     new_password: str = Field(min_length=6, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def bcrypt_limit(cls, value: str) -> str:
+        if len(value.encode()) > 72:
+            raise ValueError("Password is too long; bcrypt accepts at most 72 bytes")
+        return value
 
 
 class PreferencesUpdate(CamelModel):

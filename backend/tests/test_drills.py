@@ -15,20 +15,20 @@ def register(client, email="ann@example.com"):
 
 def seed_subject(fake_db, user_id):
     fake_db.tables["season"] = [{
-        "season_id": "season-1", "user_id": user_id, "name": "S1",
+        "season_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "user_id": user_id, "name": "S1",
         "duration_years": 0, "duration_months": 6, "is_current": True,
         "created_at": "now", "ended_at": None, "final_stars": None, "final_tier": None,
     }]
     fake_db.tables["subject"] = [{
-        "subject_id": "subject-1", "user_id": user_id, "season_id": "season-1",
+        "subject_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "user_id": user_id, "season_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "name": "Math", "credit_hours": 3, "created_at": "now",
     }]
 
 
-def seed_drill(fake_db, user_id, session_id="drill-1", status="in_progress"):
+def seed_drill(fake_db, user_id, session_id="dddddddd-dddd-4ddd-8ddd-dddddddddddd", status="in_progress"):
     fake_db.tables["practice_session"] = [{
-        "session_id": session_id, "user_id": user_id, "season_id": "season-1",
-        "subject_id": "subject-1", "subtopic": "addition", "format": "MCQ",
+        "session_id": session_id, "user_id": user_id, "season_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "subject_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "subtopic": "addition", "format": "MCQ",
         "file_names": "notes.txt", "timer_on": False, "status": status,
         "purpose": "practice", "session_at": "now", "submitted_at": None,
     }]
@@ -48,7 +48,7 @@ def test_create_drill_hides_answers(client, fake_db, monkeypatch):
     monkeypatch.setattr("app.ai.generate_questions", lambda *a, **k: MCQ_QUESTIONS)
 
     response = client.post("/api/drills", data={
-        "subjectId": "subject-1", "subtopic": "addition", "format": "MCQ", "timerOn": "false",
+        "subjectId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "subtopic": "addition", "format": "MCQ", "timerOn": "false",
     }, files={"files": ("notes.txt", b"two plus two", "text/plain")},
         headers={"Authorization": f"Bearer {token}"})
 
@@ -66,7 +66,7 @@ def test_create_drill_without_subtopic(client, fake_db, monkeypatch):
     monkeypatch.setattr("app.ai.generate_questions", lambda *a, **k: MCQ_QUESTIONS)
 
     response = client.post("/api/drills", data={
-        "subjectId": "subject-1", "subtopic": "", "format": "MCQ", "timerOn": "false",
+        "subjectId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "subtopic": "", "format": "MCQ", "timerOn": "false",
     }, files={"files": ("notes.txt", b"two plus two", "text/plain")},
         headers={"Authorization": f"Bearer {token}"})
 
@@ -80,7 +80,7 @@ def test_create_drill_subject_not_owned(client, fake_db, monkeypatch):
     monkeypatch.setattr("app.ai.generate_questions", lambda *a, **k: MCQ_QUESTIONS)
 
     response = client.post("/api/drills", data={
-        "subjectId": "subject-1", "subtopic": "addition", "format": "MCQ",
+        "subjectId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "subtopic": "addition", "format": "MCQ",
     }, files={"files": ("notes.txt", b"text", "text/plain")},
         headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 404
@@ -107,7 +107,7 @@ def test_submit_drill_grades_and_calls_rpc(client, fake_db, monkeypatch):
 
     monkeypatch.setattr(fake_db, "rpc", fake_rpc)
 
-    response = client.post("/api/drills/drill-1/submit", json={
+    response = client.post("/api/drills/dddddddd-dddd-4ddd-8ddd-dddddddddddd/submit", json={
         "answers": [{"questionId": "q1", "answer": "B"}, {"questionId": "q2", "answer": "A"}],
         "timeSpentSeconds": 120,
         "autoSubmitted": True,
@@ -141,7 +141,7 @@ def test_submit_already_submitted(client, fake_db):
     seed_subject(fake_db, uid)
     seed_drill(fake_db, uid, status="submitted")
 
-    response = client.post("/api/drills/drill-1/submit", json={
+    response = client.post("/api/drills/dddddddd-dddd-4ddd-8ddd-dddddddddddd/submit", json={
         "answers": [], "timeSpentSeconds": 0,
     }, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 409
@@ -164,7 +164,7 @@ def test_get_drill_requires_submitted(client, fake_db):
     seed_subject(fake_db, uid)
     seed_drill(fake_db, uid)  # in_progress
 
-    assert client.get("/api/drills/drill-1", headers={"Authorization": f"Bearer {token}"}).status_code == 404
+    assert client.get("/api/drills/dddddddd-dddd-4ddd-8ddd-dddddddddddd", headers={"Authorization": f"Bearer {token}"}).status_code == 404
 
 
 def test_delete_drill_owner_only(client, fake_db):
@@ -173,5 +173,5 @@ def test_delete_drill_owner_only(client, fake_db):
     seed_subject(fake_db, uid)
     seed_drill(fake_db, uid)
 
-    assert client.delete("/api/drills/drill-1", headers={"Authorization": f"Bearer {token}"}).status_code == 204
+    assert client.delete("/api/drills/dddddddd-dddd-4ddd-8ddd-dddddddddddd", headers={"Authorization": f"Bearer {token}"}).status_code == 204
     assert fake_db.tables["practice_session"] == []

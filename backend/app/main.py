@@ -1,4 +1,4 @@
-"""Academiu API entry point: CORS, error format, routers."""
+"""Academiu API entry point: CORS, rate limiting, error format, routers."""
 import logging
 
 from fastapi import FastAPI, Request
@@ -6,14 +6,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
-from . import config
+from . import config, observability, security
+from .db import get_db
 from .ratelimit import limiter
 from .routers import (
     admin,
     auth,
     config as config_router,
     drills,
+    friends,
+    leaderboard,
     me,
     reports,
     seasons,
@@ -30,11 +34,29 @@ app.state.limiter = limiter
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[config.get("FRONTEND_ORIGIN", "http://localhost:5173")],
-    allow_credentials=True,
+    allow_origins=[origin.strip() for origin in config.get("FRONTEND_ORIGIN", "http://localhost:5173").split(",") if origin.strip()],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SlowAPIMiddleware)
+
+
+@app.on_event("startup")
+def check_secret() -> None:
+    observability.init_sentry()
+    security.assert_secret_strong()
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 
 
 @app.exception_handler(RequestValidationError)
@@ -64,9 +86,22 @@ app.include_router(subtopics.router)
 app.include_router(drills.router)
 app.include_router(weaknesses.router)
 app.include_router(reports.router)
+app.include_router(leaderboard.router)
+app.include_router(friends.router)
 app.include_router(admin.router)
 
 
 @app.get("/api/health")
+@limiter.exempt
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/health/db")
+def health_db() -> JSONResponse:
+    try:
+        get_db().table("system_config").select("id").eq("id", 1).limit(1).execute()
+    except Exception:
+        logger.exception("Health check: database unavailable")
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
+    return JSONResponse(status_code=200, content={"status": "ok"})

@@ -42,9 +42,9 @@ def test_weakness_record_bad_type(client):
 def test_computed_weaknesses(client, fake_db):
     token = register(client)
     user = uid(fake_db)
-    fake_db.tables["subject"] = [{"subject_id": "subject-1", "user_id": user, "season_id": "season-1", "name": "Math", "credit_hours": 3}]
+    fake_db.tables["subject"] = [{"subject_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "user_id": user, "season_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "Math", "credit_hours": 3}]
     fake_db.tables["practice_session"] = [{
-        "session_id": "d1", "user_id": user, "season_id": "season-1", "subject_id": "subject-1",
+        "session_id": "d1", "user_id": user, "season_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "subject_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         "subtopic": "addition", "score": 40, "correct_count": 4, "total_questions": 10,
         "status": "submitted", "submitted_at": "2026-11-01",
     }]

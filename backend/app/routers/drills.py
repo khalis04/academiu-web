@@ -1,13 +1,14 @@
 """Drills: create with AI, submit and grade, list, detail, delete."""
+import json
 from datetime import datetime, timezone
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 
-from .. import ai
+from .. import ai, config
 from ..db import get_db
-from ..ratelimit import limiter
+from ..ratelimit import AI_LIMIT, limiter
 from ..schemas import DrillSubmit
 from ..scoring import apply_streaks, grade_answer, score_drill, tier_info
 from ..security import get_current_user, require_student
@@ -67,27 +68,91 @@ def _load_config(db) -> dict:
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-@limiter.limit("10/minute")
+@limiter.limit(AI_LIMIT)
 def create_drill(
     request: Request,
-    files: Annotated[list[UploadFile], File(...)],
     subject_id: Annotated[str, Form(alias="subjectId")],
     format: Annotated[str, Form()],
+    files: Annotated[list[UploadFile] | None, File()] = None,
     subtopic: Annotated[str, Form()] = "",
     timer_on: Annotated[bool, Form(alias="timerOn")] = False,
+    redo_drill_id: Annotated[str | None, Form(alias="redoDrillId")] = None,
+    kept_previous_files: Annotated[str | None, Form(alias="keptPreviousFiles")] = None,
     user: Annotated[dict[str, Any], Depends(require_student)] = None,
 ) -> dict:
     db = get_db()
     fmt = _normalize_format(format)
 
-    subject = db.table("subject").select("subject_id,name,season_id").eq("subject_id", subject_id).eq("user_id", user["user_id"]).limit(1).execute().data
+    subject = (
+        db.table("subject")
+        .select("subject_id,name,season_id")
+        .eq("subject_id", subject_id)
+        .eq("user_id", user["user_id"])
+        .limit(1)
+        .execute()
+        .data
+    )
     if not subject:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
     subject = subject[0]
 
-    material = ai.read_uploaded(files)
+    daily_cap = int(config.get("DAILY_DRILL_CAP", "30") or 0)
+    if daily_cap > 0:
+        start_of_day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        used_today = (
+            db.table("practice_session")
+            .select("session_id")
+            .eq("user_id", user["user_id"])
+            .gte("session_at", start_of_day)
+            .execute()
+            .data
+        )
+        if len(used_today) >= daily_cap:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Daily drill limit reached, try again tomorrow")
+
+    material_map: dict[str, str] = {}
+
+    # 1. Load kept materials from the previous drill (Redo mode)
+    if redo_drill_id:
+        prev_rows = (
+            db.table("practice_session")
+            .select("material_files")
+            .eq("session_id", redo_drill_id)
+            .eq("user_id", user["user_id"])
+            .limit(1)
+            .execute()
+            .data
+        )
+        prev_materials = (prev_rows[0].get("material_files") or {}) if prev_rows else {}
+
+        kept_names: list[str] | None = None
+        if kept_previous_files:
+            try:
+                kept_names = json.loads(kept_previous_files)
+            except json.JSONDecodeError:
+                kept_names = None
+
+        for name, text in prev_materials.items():
+            if kept_names is None or name in kept_names:
+                material_map[name] = text
+
+    # 2. Read any newly uploaded files (same caps as read_uploaded, across the whole request)
+    uploads = files or []
+    if len(uploads) > ai.MAX_FILES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"At most {ai.MAX_FILES} files per request")
+    remaining = ai.MAX_EXTRACT_CHARS
+    for f in uploads:
+        text = ai.read_uploaded([f])[: max(remaining, 0)]
+        remaining = max(remaining - len(text), 0)
+        if text.strip():
+            material_map[f.filename or "Uploaded_Material"] = text
+
+    material = "\n\n".join(t for t in material_map.values() if t.strip())[: ai.MAX_EXTRACT_CHARS]
     if not material.strip():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No readable text found in the uploaded files")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "No readable text found. Please attach study material.",
+        )
 
     count = _load_config(db)["min_questions"]
     focus = subtopic.strip() or "Full Material Overview"
@@ -100,7 +165,8 @@ def create_drill(
         "subject_id": subject_id,
         "subtopic": focus,
         "format": fmt,
-        "file_names": ", ".join(f.filename or "" for f in files),
+        "file_names": ", ".join(material_map.keys()),
+        "material_files": material_map,
         "timer_on": timer_on,
         "status": "in_progress",
         "purpose": "practice",
@@ -135,7 +201,8 @@ def create_drill(
 
 
 @router.post("/{drill_id}/submit")
-def submit_drill(drill_id: str, body: DrillSubmit, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+def submit_drill(drill_id: UUID, body: DrillSubmit, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+    drill_id = str(drill_id)
     db = get_db()
     session = db.table("practice_session").select(SESSION_COLS).eq("session_id", drill_id).eq("user_id", user["user_id"]).limit(1).execute().data
     if not session:
@@ -149,6 +216,12 @@ def submit_drill(drill_id: str, body: DrillSubmit, user: Annotated[dict[str, Any
         .select("question_id,question_text,option_a,option_b,option_c,option_d,correct_answer,explanation,format,skill_tested")
         .eq("session_id", drill_id).order("position").execute().data
     )
+
+    answer_ids = [a.question_id for a in body.answers]
+    if len(answer_ids) != len(set(answer_ids)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Duplicate answers are not allowed")
+    if len(answer_ids) > len(questions):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Too many answers for this drill")
 
     given_by_id = {a.question_id: a.answer for a in body.answers}
     attempts, review = [], []
@@ -276,7 +349,8 @@ def list_drills(
 
 
 @router.get("/{drill_id}")
-def get_drill(drill_id: str, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
+def get_drill(drill_id: UUID, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
+    drill_id = str(drill_id)
     db = get_db()
     session = db.table("practice_session").select(SESSION_COLS).eq("session_id", drill_id).eq("user_id", user["user_id"]).limit(1).execute().data
     if not session or session[0]["status"] != "submitted":
@@ -307,8 +381,8 @@ def get_drill(drill_id: str, user: Annotated[dict[str, Any], Depends(get_current
 
 
 @router.delete("/{drill_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_drill(drill_id: str, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
-    rows = get_db().table("practice_session").delete().eq("session_id", drill_id).eq("user_id", user["user_id"]).execute().data
+def delete_drill(drill_id: UUID, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+    rows = get_db().table("practice_session").delete().eq("session_id", str(drill_id)).eq("user_id", user["user_id"]).execute().data
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Drill not found")
     return None
