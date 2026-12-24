@@ -50,13 +50,30 @@ export const verifySubtopic = (files, subtopic) => {
 };
 
 // --- drills ---
-export const createDrill = ({ subjectId, subtopic, format, timerOn, files }) => {
+export const createDrill = ({
+    subjectId,
+    subtopic,
+    format,
+    timerOn,
+    files = [],
+    redoDrillId = null,
+    keptPreviousFiles = []
+}) => {
     const form = new FormData();
     form.append('subjectId', subjectId);
     form.append('subtopic', subtopic);
     form.append('format', format);
     form.append('timerOn', String(timerOn));
+
     files.forEach((file) => form.append('files', file));
+
+    if (redoDrillId) {
+        form.append('redoDrillId', String(redoDrillId));
+    }
+    if (keptPreviousFiles.length > 0) {
+        form.append('keptPreviousFiles', JSON.stringify(keptPreviousFiles));
+    }
+
     return api.post('/api/drills', form, { json: false });
 };
 
@@ -87,6 +104,25 @@ export const deleteWeaknessRecord = (id) => api.delete(`/api/weakness-records/${
 
 // --- reports ---
 export const getPerformanceReport = () => api.get('/api/reports/performance');
+
+// --- leaderboard ---
+export const getLeaderboardSubjects = () => api.get('/api/leaderboard/subjects');
+export const getGlobalLeaderboard = (limit = 20) =>
+    api.get(`/api/leaderboard/global?limit=${limit}`);
+export const getSubjectLeaderboard = (subjectName, limit = 20) =>
+    api.get(`/api/leaderboard/subject/${encodeURIComponent(subjectName)}?limit=${limit}`);
+export const getFriendsLeaderboard = () => api.get('/api/leaderboard/friends');
+
+// --- friends ---
+export const getFriends = () => api.get('/api/friends');
+export const searchStudents = (query) =>
+    api.get(`/api/friends/search?q=${encodeURIComponent(query)}`);
+export const sendFriendRequest = (identifier) =>
+    api.post('/api/friends/request', { identifier });
+export const acceptFriendRequest = (friendshipId) =>
+    api.post(`/api/friends/${friendshipId}/accept`, {});
+export const removeFriendship = (friendshipId) =>
+    api.delete(`/api/friends/${friendshipId}`);
 
 // --- admin ---
 export const getAdminUsers = (params = {}) => {

@@ -1,4 +1,5 @@
 """Drills: create with AI, submit and grade, list, detail, delete."""
+import json
 from datetime import datetime, timezone
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -70,17 +71,27 @@ def _load_config(db) -> dict:
 @limiter.limit(AI_LIMIT)
 def create_drill(
     request: Request,
-    files: Annotated[list[UploadFile], File(...)],
     subject_id: Annotated[str, Form(alias="subjectId")],
     format: Annotated[str, Form()],
+    files: Annotated[list[UploadFile] | None, File()] = None,
     subtopic: Annotated[str, Form()] = "",
     timer_on: Annotated[bool, Form(alias="timerOn")] = False,
+    redo_drill_id: Annotated[str | None, Form(alias="redoDrillId")] = None,
+    kept_previous_files: Annotated[str | None, Form(alias="keptPreviousFiles")] = None,
     user: Annotated[dict[str, Any], Depends(require_student)] = None,
 ) -> dict:
     db = get_db()
     fmt = _normalize_format(format)
 
-    subject = db.table("subject").select("subject_id,name,season_id").eq("subject_id", subject_id).eq("user_id", user["user_id"]).limit(1).execute().data
+    subject = (
+        db.table("subject")
+        .select("subject_id,name,season_id")
+        .eq("subject_id", subject_id)
+        .eq("user_id", user["user_id"])
+        .limit(1)
+        .execute()
+        .data
+    )
     if not subject:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
     subject = subject[0]
@@ -99,9 +110,49 @@ def create_drill(
         if len(used_today) >= daily_cap:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Daily drill limit reached, try again tomorrow")
 
-    material = ai.read_uploaded(files)
+    material_map: dict[str, str] = {}
+
+    # 1. Load kept materials from the previous drill (Redo mode)
+    if redo_drill_id:
+        prev_rows = (
+            db.table("practice_session")
+            .select("material_files")
+            .eq("session_id", redo_drill_id)
+            .eq("user_id", user["user_id"])
+            .limit(1)
+            .execute()
+            .data
+        )
+        prev_materials = (prev_rows[0].get("material_files") or {}) if prev_rows else {}
+
+        kept_names: list[str] | None = None
+        if kept_previous_files:
+            try:
+                kept_names = json.loads(kept_previous_files)
+            except json.JSONDecodeError:
+                kept_names = None
+
+        for name, text in prev_materials.items():
+            if kept_names is None or name in kept_names:
+                material_map[name] = text
+
+    # 2. Read any newly uploaded files (same caps as read_uploaded, across the whole request)
+    uploads = files or []
+    if len(uploads) > ai.MAX_FILES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"At most {ai.MAX_FILES} files per request")
+    remaining = ai.MAX_EXTRACT_CHARS
+    for f in uploads:
+        text = ai.read_uploaded([f])[: max(remaining, 0)]
+        remaining = max(remaining - len(text), 0)
+        if text.strip():
+            material_map[f.filename or "Uploaded_Material"] = text
+
+    material = "\n\n".join(t for t in material_map.values() if t.strip())[: ai.MAX_EXTRACT_CHARS]
     if not material.strip():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No readable text found in the uploaded files")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "No readable text found. Please attach study material.",
+        )
 
     count = _load_config(db)["min_questions"]
     focus = subtopic.strip() or "Full Material Overview"
@@ -114,7 +165,8 @@ def create_drill(
         "subject_id": subject_id,
         "subtopic": focus,
         "format": fmt,
-        "file_names": ", ".join(f.filename or "" for f in files),
+        "file_names": ", ".join(material_map.keys()),
+        "material_files": material_map,
         "timer_on": timer_on,
         "status": "in_progress",
         "purpose": "practice",

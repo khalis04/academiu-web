@@ -7,6 +7,7 @@ import DashboardOverview from './components/DashboardOverview';
 import BattleStatsReport from './components/BattleStatsReport';
 import QuestionGenerator from './components/QuestionGenerator';
 import AcademicRecords from './components/AcademicRecords';
+import LeaderboardTab from './components/LeaderboardTab';
 import SettingsTab from './components/SettingsTab';
 import Registration from './components/Registration';
 import GameShell from './components/GameShell';
@@ -37,6 +38,7 @@ import {
   Database,
   Swords,
   Trophy,
+  Crown,
   Settings,
   FolderPlus
 } from 'lucide-react';
@@ -47,13 +49,13 @@ export function OfficialLogo({
   className = '',
   imgClassName = ''
 }) {
-  const logoSrc = '/logo.png'; // Place your renamed logo inside public/logo.png
+  const logoSrc = '/logo.png';
 
   const sizeClasses = {
     sm: 'h-9',
-    md: 'h-11 md:h-12',         // Compact size for GameShell & AdminPanel HUD
-    lg: 'h-24 sm:h-28 md:h-32', // Large size for Front Page
-    xl: 'h-44 sm:h-52 md:h-56'  // Extra-large centerpiece for Loading Screen
+    md: 'h-11 md:h-12',
+    lg: 'h-24 sm:h-28 md:h-32',
+    xl: 'h-44 sm:h-52 md:h-56'
   };
 
   if (variant === 'icon-only') {
@@ -136,9 +138,8 @@ export function RankCrest({ tierName = 'Warrior', size = 'md' }) {
   );
 }
 
-// Default system rules. The server config replaces these after login; this stays only as the
-// pre-login fallback (marketing cards) and as the documented defaults for "Reset Defaults" (F-D9).
-export const DEFAULT_SYSTEM_CONFIG = {  tiers: [
+export const DEFAULT_SYSTEM_CONFIG = {
+  tiers: [
     { name: 'Warrior', accent: 'text-amber-800', badgeBg: 'bg-amber-100 border-amber-300', min: 0 },
     { name: 'Elite', accent: 'text-slate-700', badgeBg: 'bg-slate-100 border-slate-300', min: 15 },
     { name: 'Master', accent: 'text-amber-700', badgeBg: 'bg-amber-50 border-amber-300', min: 30 },
@@ -216,11 +217,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [tabHistory, setTabHistory] = useState([]);
 
-  // Admin System Config & Mode
   const [systemConfig, setSystemConfig] = useState(DEFAULT_SYSTEM_CONFIG);
-  const [adminViewMode, setAdminViewMode] = useState('admin'); // 'admin' | 'student'
+  const [adminViewMode, setAdminViewMode] = useState('admin');
 
-  // Core Data + Season System
   const [currentSeason, setCurrentSeason] = useState(null);
   const [archivedSeasons, setArchivedSeasons] = useState([]);
   const [showNewSeasonModal, setShowNewSeasonModal] = useState(false);
@@ -229,9 +228,10 @@ export default function App() {
   const [matchHistory, setMatchHistory] = useState([]);
   const [weaknesses, setWeaknesses] = useState([]);
   const [totalStars, setTotalStars] = useState(0);
-  const [winStreak, setWinStreak] = useState(0);   // Consecutive 3-star (100%) drills
-  const [lossStreak, setLossStreak] = useState(0); // Consecutive 0-star (<passTarget) drills
+  const [winStreak, setWinStreak] = useState(0);
+  const [lossStreak, setLossStreak] = useState(0);
 
+  const [preselectedSubject, setPreselectedSubject] = useState(null);
   const [replayDrillFile, setReplayDrillFile] = useState(null);
   const [rankUpData, setRankUpData] = useState(null);
 
@@ -274,8 +274,6 @@ export default function App() {
     setSystemConfig(nextConfig);
   };
 
-  // Rebuilds the whole progress object from the API in the shapes the components already use.
-  // getMe is critical (throws -> session invalid); the rest degrade to empty defaults.
   const loadRemoteProgress = async () => {
     const me = await getMe();
     const [config, season, subjects, archived] = await Promise.all([
@@ -325,6 +323,7 @@ export default function App() {
     { id: 'registration', label: 'Subject Folders', icon: FolderPlus },
     { id: 'generator', label: 'Question Generator', icon: Swords },
     { id: 'records', label: 'Academic Records', icon: Database },
+    { id: 'leaderboard', label: 'Leaderboard', icon: Crown },
     { id: 'stats', label: 'Progress & Rank Report', icon: Trophy },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -342,7 +341,6 @@ export default function App() {
     setMatchHistory(DEMO_DRILL_FILES);
     setRegisteredSubjects(DEMO_SUBJECT_FOLDERS);
     setArchivedSeasons([]);
-    // Guests get a temporary season with the read-only sample dataset (F-D1).
     setCurrentSeason({
       id: 'SEASON-GUEST',
       name: 'Guest Session',
@@ -384,7 +382,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    apiLogout().catch(() => {});
+    apiLogout().catch(() => { });
     clearToken();
     setDashboardReady(false);
     setIsAuthenticated(false);
@@ -398,12 +396,12 @@ export default function App() {
     setCurrentSeason(null);
     setArchivedSeasons([]);
     setShowNewSeasonModal(false);
+    setPreselectedSubject(null);
     setReplayDrillFile(null);
     setTabHistory([]);
     setActiveTab('dashboard');
   };
 
-  // Create initial season OR archive current season & reset everything for a new one (server-side).
   const handleCreateSeason = async ({ name, durationYears, durationMonths }) => {
     const created = await createSeason({ name, durationYears, durationMonths });
     setCurrentSeason(mapSeason(created));
@@ -413,6 +411,7 @@ export default function App() {
     setRegisteredSubjects([]);
     setMatchHistory([]);
     setWeaknesses([]);
+    setPreselectedSubject(null);
     setReplayDrillFile(null);
     setTabHistory([]);
     setShowNewSeasonModal(false);
@@ -467,7 +466,6 @@ export default function App() {
     setRegisteredSubjects((prev) =>
       prev.map((s) => (s.id === id ? mapSubject(updated) : s))
     );
-    // Drills link by subject id on the server; refetch so `topic` stays correct.
     if (currentSeason) {
       const drills = await getDrills({ seasonId: currentSeason.id }).catch(() => null);
       if (drills) setMatchHistory(drills.map(mapDrill));
@@ -484,7 +482,6 @@ export default function App() {
       });
     }
 
-    // The server is the source of truth: refresh stars, streaks, history and weaknesses.
     Promise.all([
       getMe().catch(() => null),
       currentSeason ? getDrills({ seasonId: currentSeason.id }).catch(() => null) : Promise.resolve(null),
@@ -509,11 +506,11 @@ export default function App() {
     }
   };
 
-  // Navigation History Controls
-  const navigateToTab = (nextTab, { clearReplay = false } = {}) => {
+  const navigateToTab = (nextTab, { clearReplay = false, clearPreselected = false } = {}) => {
     if (nextTab === activeTab) return;
     setTabHistory((prev) => [...prev, activeTab]);
     if (clearReplay) setReplayDrillFile(null);
+    if (clearPreselected) setPreselectedSubject(null);
     setActiveTab(nextTab);
   };
 
@@ -529,13 +526,23 @@ export default function App() {
     }
   };
 
+  const handleSelectBookForGenerator = (subjectFolder) => {
+    setReplayDrillFile(null);
+    setPreselectedSubject(subjectFolder);
+    navigateToTab('generator');
+  };
+
   const handleReplaySavedFile = (drillFile) => {
+    setPreselectedSubject(null);
     setReplayDrillFile(drillFile);
     navigateToTab('generator');
   };
 
   const handleSelectTab = (id) => {
-    navigateToTab(id, { clearReplay: id === 'generator' });
+    navigateToTab(id, {
+      clearReplay: id === 'generator',
+      clearPreselected: id === 'generator'
+    });
   };
 
   if (!isAuthenticated) {
@@ -573,7 +580,6 @@ export default function App() {
   const isGuest = Boolean(currentUser?.isGuest);
   const isAdmin = currentUser?.role === 'admin';
 
-  // Admin Control Plane View
   if (isAdmin && adminViewMode === 'admin') {
     return (
       <AdminPanel
@@ -581,7 +587,6 @@ export default function App() {
         systemConfig={systemConfig}
         onUpdateConfig={handleUpdateSystemConfig}
         onSwitchToStudent={() => {
-          // F-D7: the preview is a read-only demo, like Guest mode; no student API calls.
           applyGuestDemo({ ...currentUser, isGuest: true });
           setAdminViewMode('student');
         }}
@@ -590,7 +595,6 @@ export default function App() {
     );
   }
 
-  // Dedicated Season Setup step right after Sign In / Sign Up
   if (!isGuest && !currentSeason) {
     return (
       <div className="min-h-screen bg-[#09152E]">
@@ -639,6 +643,7 @@ export default function App() {
             passTarget={systemConfig.passTarget}
             onAddSubject={handleAddSubjectFolder}
             onDeleteSubject={handleDeleteSubjectFolder}
+            onSelectBookForGenerator={handleSelectBookForGenerator}
             onNavigate={(tab) => navigateToTab(tab)}
           />
         )}
@@ -647,6 +652,8 @@ export default function App() {
           <QuestionGenerator
             rankInfo={rankInfo}
             registeredSubjects={registeredSubjects}
+            preselectedSubject={preselectedSubject}
+            onClearPreselectedSubject={() => setPreselectedSubject(null)}
             replayDrillFile={replayDrillFile}
             onClearReplay={() => setReplayDrillFile(null)}
             onCompleteDrill={handleCompleteDrill}
@@ -668,6 +675,16 @@ export default function App() {
             onDeleteDrillFile={handleDeleteDrillFile}
             onDeleteSubjectFolder={handleDeleteSubjectFolder}
             onRenameSubjectFolder={handleRenameSubjectFolder}
+            onNavigate={(tab) => navigateToTab(tab)}
+          />
+        )}
+
+        {activeTab === 'leaderboard' && (
+          <LeaderboardTab
+            isGuest={isGuest}
+            registeredSubjects={registeredSubjects}
+            matchHistory={matchHistory}
+            passTarget={systemConfig.passTarget}
             onNavigate={(tab) => navigateToTab(tab)}
           />
         )}
@@ -701,7 +718,6 @@ export default function App() {
         )}
       </GameShell>
 
-      {/* Start New Season Modal (triggered from Dashboard) */}
       {currentSeason && showNewSeasonModal && (
         <SeasonSetupModal
           mode="new-season"

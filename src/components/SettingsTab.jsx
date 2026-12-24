@@ -7,7 +7,6 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
     const [email, setEmail] = useState(user?.email || 'you@example.com');
     const [defaultFormat, setDefaultFormat] = useState(preferences?.defaultFormat || 'MCQ');
     const [defaultTimer, setDefaultTimer] = useState(preferences?.defaultTimer !== false);
-    const [dailyReminder, setDailyReminder] = useState(preferences?.dailyReminder !== false);
     const [currentPassword, setCurrentPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -26,7 +25,6 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
         if (!preferences) return;
         setDefaultFormat(preferences.defaultFormat || 'MCQ');
         setDefaultTimer(preferences.defaultTimer !== false);
-        setDailyReminder(preferences.dailyReminder !== false);
     }, [preferences]);
 
     if (isGuest) {
@@ -102,7 +100,7 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
                 const updated = await updateProfile({ name: cleanName, email: cleanEmail });
                 if (onProfileUpdated) onProfileUpdated(updated);
             }
-            const nextPreferences = { defaultFormat, defaultTimer, dailyReminder };
+            const nextPreferences = { defaultFormat, defaultTimer, dailyReminder: false };
             await updatePreferences(nextPreferences);
             if (onPreferencesSaved) onPreferencesSaved(nextPreferences);
             if (newPassword) {
@@ -121,10 +119,9 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
     };
 
     const handleReset = async () => {
-        const next = { defaultFormat: 'MCQ', defaultTimer: true, dailyReminder: true };
+        const next = { defaultFormat: 'MCQ', defaultTimer: true, dailyReminder: false };
         setDefaultFormat(next.defaultFormat);
         setDefaultTimer(next.defaultTimer);
-        setDailyReminder(next.dailyReminder);
         setCurrentPassword('');
         setNewPassword('');
         setConfirmPassword('');
@@ -236,18 +233,6 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
                                     Count Up
                                 </button>
                             </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                            <span className="text-xs font-bold text-slate-800">Daily Reminder</span>
-                            <button
-                                type="button"
-                                onClick={() => setDailyReminder(!dailyReminder)}
-                                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${dailyReminder ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
-                                    }`}
-                            >
-                                {dailyReminder ? 'On' : 'Off'}
-                            </button>
                         </div>
                     </div>
 
