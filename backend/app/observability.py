@@ -51,7 +51,14 @@ def init_sentry() -> bool:
         environment=config.get("ENVIRONMENT") or "development",
         release=config.get("RELEASE") or None,
         traces_sample_rate=0.0,
-        send_default_pii=False,
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "stack_frame_variables": False,
+        },
         before_send=scrub_event,
     )
     return True
