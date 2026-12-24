@@ -1,13 +1,13 @@
 """Drills: create with AI, submit and grade, list, detail, delete."""
 from datetime import datetime, timezone
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 
-from .. import ai
+from .. import ai, config
 from ..db import get_db
-from ..ratelimit import limiter
+from ..ratelimit import AI_LIMIT, limiter
 from ..schemas import DrillSubmit
 from ..scoring import apply_streaks, grade_answer, score_drill, tier_info
 from ..security import get_current_user, require_student
@@ -67,7 +67,7 @@ def _load_config(db) -> dict:
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-@limiter.limit("10/minute")
+@limiter.limit(AI_LIMIT)
 def create_drill(
     request: Request,
     files: Annotated[list[UploadFile], File(...)],
@@ -84,6 +84,20 @@ def create_drill(
     if not subject:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
     subject = subject[0]
+
+    daily_cap = int(config.get("DAILY_DRILL_CAP", "30") or 0)
+    if daily_cap > 0:
+        start_of_day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        used_today = (
+            db.table("practice_session")
+            .select("session_id")
+            .eq("user_id", user["user_id"])
+            .gte("session_at", start_of_day)
+            .execute()
+            .data
+        )
+        if len(used_today) >= daily_cap:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Daily drill limit reached, try again tomorrow")
 
     material = ai.read_uploaded(files)
     if not material.strip():
@@ -135,7 +149,8 @@ def create_drill(
 
 
 @router.post("/{drill_id}/submit")
-def submit_drill(drill_id: str, body: DrillSubmit, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+def submit_drill(drill_id: UUID, body: DrillSubmit, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+    drill_id = str(drill_id)
     db = get_db()
     session = db.table("practice_session").select(SESSION_COLS).eq("session_id", drill_id).eq("user_id", user["user_id"]).limit(1).execute().data
     if not session:
@@ -149,6 +164,12 @@ def submit_drill(drill_id: str, body: DrillSubmit, user: Annotated[dict[str, Any
         .select("question_id,question_text,option_a,option_b,option_c,option_d,correct_answer,explanation,format,skill_tested")
         .eq("session_id", drill_id).order("position").execute().data
     )
+
+    answer_ids = [a.question_id for a in body.answers]
+    if len(answer_ids) != len(set(answer_ids)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Duplicate answers are not allowed")
+    if len(answer_ids) > len(questions):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Too many answers for this drill")
 
     given_by_id = {a.question_id: a.answer for a in body.answers}
     attempts, review = [], []
@@ -276,7 +297,8 @@ def list_drills(
 
 
 @router.get("/{drill_id}")
-def get_drill(drill_id: str, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
+def get_drill(drill_id: UUID, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> dict:
+    drill_id = str(drill_id)
     db = get_db()
     session = db.table("practice_session").select(SESSION_COLS).eq("session_id", drill_id).eq("user_id", user["user_id"]).limit(1).execute().data
     if not session or session[0]["status"] != "submitted":
@@ -307,8 +329,8 @@ def get_drill(drill_id: str, user: Annotated[dict[str, Any], Depends(get_current
 
 
 @router.delete("/{drill_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_drill(drill_id: str, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
-    rows = get_db().table("practice_session").delete().eq("session_id", drill_id).eq("user_id", user["user_id"]).execute().data
+def delete_drill(drill_id: UUID, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+    rows = get_db().table("practice_session").delete().eq("session_id", str(drill_id)).eq("user_id", user["user_id"]).execute().data
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Drill not found")
     return None

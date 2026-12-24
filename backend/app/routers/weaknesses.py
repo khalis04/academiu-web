@@ -1,7 +1,7 @@
 """Computed weaknesses and weakness records."""
 from datetime import datetime, timezone
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -116,7 +116,7 @@ def create_record(body: WeaknessRecordCreate, user: Annotated[dict[str, Any], De
 
 
 @router.patch("/api/weakness-records/{record_id}")
-def update_record(record_id: str, body: WeaknessRecordUpdate, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+def update_record(record_id: UUID, body: WeaknessRecordUpdate, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
     updates = {}
     if body.type is not None:
         updates["type"] = body.type
@@ -124,7 +124,7 @@ def update_record(record_id: str, body: WeaknessRecordUpdate, user: Annotated[di
         updates["validated"] = body.validated
     rows = (
         get_db().table("weakness_record").update(updates)
-        .eq("weakness_id", record_id).eq("user_id", user["user_id"]).execute().data
+        .eq("weakness_id", str(record_id)).eq("user_id", user["user_id"]).execute().data
     )
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Record not found")
@@ -132,10 +132,10 @@ def update_record(record_id: str, body: WeaknessRecordUpdate, user: Annotated[di
 
 
 @router.delete("/api/weakness-records/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_record(record_id: str, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+def delete_record(record_id: UUID, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
     rows = (
         get_db().table("weakness_record").delete()
-        .eq("weakness_id", record_id).eq("user_id", user["user_id"]).execute().data
+        .eq("weakness_id", str(record_id)).eq("user_id", user["user_id"]).execute().data
     )
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Record not found")

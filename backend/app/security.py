@@ -14,9 +14,20 @@ from . import config
 from .db import get_db
 
 ALGORITHM = "HS256"
+MIN_SECRET_LENGTH = 32
 
 # scopes: "full" (normal session), "guest" (no users row), "admin_pending" (step 1 passed, step 2 pending)
 bearer = HTTPBearer(auto_error=False)
+
+
+def assert_secret_strong() -> None:
+    """Fail closed at startup: a short signing key is not a real key."""
+    secret = config.require("JWT_SECRET")
+    if len(secret) < MIN_SECRET_LENGTH:
+        raise RuntimeError(
+            f"JWT_SECRET must be at least {MIN_SECRET_LENGTH} characters; "
+            "generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )
 
 
 def hash_password(password: str) -> str:
@@ -30,15 +41,20 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     return bcrypt.checkpw(password.encode(), password_hash.encode())
 
 
-def create_token(sub: str, role: str, scope: str, expires_in: int) -> str:
+def create_token(sub: str, role: str, scope: str, expires_in: int, token_version: int = 0) -> str:
     now = int(time.time())
-    payload = {"sub": sub, "role": role, "scope": scope, "iat": now, "exp": now + expires_in}
+    payload = {"sub": sub, "role": role, "scope": scope, "tv": token_version, "iat": now, "exp": now + expires_in}
     return jwt.encode(payload, config.require("JWT_SECRET"), algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(token, config.require("JWT_SECRET"), algorithms=[ALGORITHM])
+        return jwt.decode(
+            token,
+            config.require("JWT_SECRET"),
+            algorithms=[ALGORITHM],
+            options={"require": ["exp", "sub"]},
+        )
     except jwt.PyJWTError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
 
@@ -92,7 +108,7 @@ def get_current_user(claims: Annotated[dict[str, Any], Depends(get_claims)]) -> 
     rows = (
         get_db()
         .table("users")
-        .select("user_id,user_name,user_email,role,status,auth_provider")
+        .select("user_id,user_name,user_email,role,status,auth_provider,token_version")
         .eq("user_id", claims["sub"])
         .limit(1)
         .execute()
@@ -101,6 +117,8 @@ def get_current_user(claims: Annotated[dict[str, Any], Depends(get_claims)]) -> 
     if not rows:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found")
     user = rows[0]
+    if int(claims.get("tv", 0)) != int(user.get("token_version", 0)):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired, sign in again")
     if user["status"] == "suspended":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Account suspended")
     if user["role"] != "admin" and maintenance_on():

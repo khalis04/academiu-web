@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@react-oauth/google": "^0.13.5",
+    "@sentry/react": "^11.24.0",
     "chart.js": "^4.5.1",
     "lucide-react": "^1.61.0",
     "react": "^19.3.1",

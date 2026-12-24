@@ -4,14 +4,14 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 
 from .. import ai
-from ..ratelimit import limiter
+from ..ratelimit import AI_LIMIT, limiter
 from ..security import require_student
 
 router = APIRouter(prefix="/api/subtopics", tags=["subtopics"])
 
 
 @router.post("/detect")
-@limiter.limit("10/minute")
+@limiter.limit(AI_LIMIT)
 def detect(
     request: Request,
     files: Annotated[list[UploadFile], File(...)],
@@ -25,7 +25,7 @@ def detect(
 
 
 @router.post("/verify")
-@limiter.limit("10/minute")
+@limiter.limit(AI_LIMIT)
 def verify(
     request: Request,
     files: Annotated[list[UploadFile], File(...)],

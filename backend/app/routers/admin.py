@@ -1,5 +1,6 @@
 """Admin: users, telemetry, audit log and destructive actions. All require admin."""
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status as http_status
 from fastapi.responses import JSONResponse
@@ -108,8 +109,9 @@ def list_users(
 
 
 @router.patch("/users/{user_id}")
-def update_user(user_id: str, body: AdminUserUpdate, admin: Annotated[dict[str, Any], Depends(require_admin)]) -> dict:
+def update_user(user_id: UUID, body: AdminUserUpdate, admin: Annotated[dict[str, Any], Depends(require_admin)]) -> dict:
     db = get_db()
+    user_id = str(user_id)
     target = db.table("users").select("user_id,user_name,user_email,role,status,auth_provider").eq("user_id", user_id).limit(1).execute().data
     if not target:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "User not found")
@@ -139,8 +141,9 @@ def update_user(user_id: str, body: AdminUserUpdate, admin: Annotated[dict[str, 
 
 
 @router.post("/users/{user_id}/reset-progress", status_code=http_status.HTTP_204_NO_CONTENT)
-def reset_progress(user_id: str, admin: Annotated[dict[str, Any], Depends(require_admin)]) -> None:
+def reset_progress(user_id: UUID, admin: Annotated[dict[str, Any], Depends(require_admin)]) -> None:
     db = get_db()
+    user_id = str(user_id)
     target = db.table("users").select("user_id,user_email").eq("user_id", user_id).limit(1).execute().data
     if not target:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "User not found")
@@ -151,7 +154,8 @@ def reset_progress(user_id: str, admin: Annotated[dict[str, Any], Depends(requir
 
 
 @router.delete("/users/{user_id}", status_code=http_status.HTTP_204_NO_CONTENT)
-def delete_account(user_id: str, admin: Annotated[dict[str, Any], Depends(require_admin)]) -> None:
+def delete_account(user_id: UUID, admin: Annotated[dict[str, Any], Depends(require_admin)]) -> None:
+    user_id = str(user_id)
     if user_id == admin["user_id"]:
         raise HTTPException(http_status.HTTP_409_CONFLICT, "Cannot delete yourself")
     db = get_db()

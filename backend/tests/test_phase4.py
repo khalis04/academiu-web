@@ -29,7 +29,7 @@ def add_admin(fake_db):
     return create_token(ADMIN_ID, "admin", "full", 3600)
 
 
-def seed_season(fake_db, user_id, season_id="season-1", is_current=True):
+def seed_season(fake_db, user_id, season_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", is_current=True):
     fake_db.tables.setdefault("season", []).append({
         "season_id": season_id,
         "user_id": user_id,
@@ -119,7 +119,7 @@ def test_current_season_none(client):
 def test_create_season_archives_and_resets(client, fake_db):
     token = register(client)
     uid = user_id_of(fake_db)
-    seed_season(fake_db, uid, "season-1", is_current=True)
+    seed_season(fake_db, uid, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", is_current=True)
 
     response = client.post("/api/seasons", json={
         "name": "New Term", "durationYears": 1, "durationMonths": 0,
@@ -128,7 +128,7 @@ def test_create_season_archives_and_resets(client, fake_db):
     assert response.json()["name"] == "New Term"
 
     seasons = fake_db.tables["season"]
-    assert any(s["season_id"] == "season-1" and s["is_current"] is False for s in seasons)
+    assert any(s["season_id"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" and s["is_current"] is False for s in seasons)
 
 
 def test_create_season_zero_duration(client):
@@ -142,7 +142,7 @@ def test_create_season_zero_duration(client):
 def test_patch_season(client, fake_db):
     token = register(client)
     seed_season(fake_db, user_id_of(fake_db))
-    response = client.patch("/api/seasons/season-1", json={
+    response = client.patch("/api/seasons/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", json={
         "name": "Renamed", "durationYears": 1, "durationMonths": 0,
     }, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
@@ -152,7 +152,7 @@ def test_patch_season(client, fake_db):
 def test_delete_current_season_conflict(client, fake_db):
     token = register(client)
     seed_season(fake_db, user_id_of(fake_db), is_current=True)
-    response = client.delete("/api/seasons/season-1", headers={"Authorization": f"Bearer {token}"})
+    response = client.delete("/api/seasons/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 409
 
 
@@ -161,14 +161,14 @@ def test_archived_seasons_include_subjects_and_drills(client, fake_db):
     uid = user_id_of(fake_db)
     seed_season(fake_db, uid, "season-old", is_current=False)
     fake_db.tables["subject"] = [{"subject_id": "sub-1", "season_id": "season-old", "user_id": uid, "name": "Math", "credit_hours": 3}]
-    fake_db.tables["practice_session"] = [{"session_id": "drill-1", "season_id": "season-old", "user_id": uid, "status": "submitted"}]
+    fake_db.tables["practice_session"] = [{"session_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "season_id": "season-old", "user_id": uid, "status": "submitted"}]
 
     response = client.get("/api/seasons/archived", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     season = response.json()[0]
     assert season["id"] == "season-old"
     assert season["subjects"][0]["name"] == "Math"
-    assert season["drills"][0]["session_id"] == "drill-1"
+    assert season["drills"][0]["session_id"] == "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 
 
 # --- subjects ---

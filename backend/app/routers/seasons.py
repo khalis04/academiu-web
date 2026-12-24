@@ -1,5 +1,6 @@
 """Seasons: current, create, patch, archived, delete."""
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -61,7 +62,8 @@ def create_season(body: SeasonCreate, user: Annotated[dict[str, Any], Depends(re
 
 
 @router.patch("/{season_id}")
-def update_season(season_id: str, body: SeasonCreate, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+def update_season(season_id: UUID, body: SeasonCreate, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
+    season_id = str(season_id)
     rows = (
         get_db().table("season").update({
             "name": body.name.strip(),
@@ -94,8 +96,9 @@ def archived_seasons(user: Annotated[dict[str, Any], Depends(get_current_user)])
 
 
 @router.delete("/{season_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_season(season_id: str, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
+def delete_season(season_id: UUID, user: Annotated[dict[str, Any], Depends(require_student)]) -> None:
     db = get_db()
+    season_id = str(season_id)
     rows = (
         db.table("season").select("is_current")
         .eq("season_id", season_id).eq("user_id", user["user_id"]).limit(1).execute().data

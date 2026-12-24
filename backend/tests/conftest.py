@@ -30,6 +30,7 @@ class FakeQuery:
         self.payload = payload
         self.columns = [c.strip() for col in (columns or []) for c in col.split(",")]
         self.filters = []
+        self.gte_filters = []
         self.orderings = []
 
     def select(self, *columns):
@@ -38,6 +39,10 @@ class FakeQuery:
 
     def eq(self, column, value):
         self.filters.append((column, value))
+        return self
+
+    def gte(self, column, value):
+        self.gte_filters.append((column, value))
         return self
 
     def limit(self, *_args):
@@ -57,7 +62,11 @@ class FakeQuery:
         return self
 
     def execute(self):
-        matched = [row for row in self.rows if all(row.get(c) == v for c, v in self.filters)]
+        matched = [
+            row for row in self.rows
+            if all(row.get(c) == v for c, v in self.filters)
+            and all(str(row.get(c) or "") >= str(v) for c, v in self.gte_filters)
+        ]
 
         if self.operation == "insert":
             self.rows.append(self.payload)
@@ -120,6 +129,7 @@ USER_DEFAULTS = {
     "loss_streak": 0,
     "status": "active",
     "auth_provider": "email",
+    "token_version": 0,
 }
 
 
@@ -198,3 +208,15 @@ def fake_db(monkeypatch):
 def client(fake_db):
     from app.main import app
     return TestClient(app)
+
+
+@pytest.fixture
+def rate_limited():
+    """Enable the limiter for one test, then restore the suite-wide default."""
+    limiter.reset()
+    limiter.enabled = True
+    try:
+        yield
+    finally:
+        limiter.enabled = False
+        limiter.reset()
