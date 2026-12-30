@@ -19,6 +19,7 @@ from .routers import (
     friends,
     leaderboard,
     me,
+    quests,
     reports,
     seasons,
     subjects,
@@ -84,6 +85,7 @@ app.include_router(seasons.router)
 app.include_router(subjects.router)
 app.include_router(subtopics.router)
 app.include_router(drills.router)
+app.include_router(quests.router)
 app.include_router(weaknesses.router)
 app.include_router(reports.router)
 app.include_router(leaderboard.router)

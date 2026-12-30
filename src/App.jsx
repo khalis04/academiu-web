@@ -6,6 +6,9 @@ import FrontPage from './components/FrontPage';
 import DashboardOverview from './components/DashboardOverview';
 import BattleStatsReport from './components/BattleStatsReport';
 import QuestionGenerator from './components/QuestionGenerator';
+import ArenaModeSelect from './components/ArenaModeSelect';
+import BossFight from './components/BossFight';
+import DailyQuests from './components/DailyQuests';
 import AcademicRecords from './components/AcademicRecords';
 import LeaderboardTab from './components/LeaderboardTab';
 import SettingsTab from './components/SettingsTab';
@@ -27,6 +30,7 @@ import {
   updateSubject,
   deleteSubject,
   deleteDrill,
+  claimDailyQuest,
   logout as apiLogout,
 } from './api/endpoints';
 import { mapSeason, mapSubject, mapArchivedSeason, mapDrill } from './api/mappers';
@@ -37,6 +41,7 @@ import {
   LayoutDashboard,
   Database,
   Swords,
+  Flame,
   Trophy,
   Crown,
   Settings,
@@ -205,6 +210,25 @@ export const formatSeasonDuration = (season) => {
   return parts.length > 0 ? parts.join(' ') : '0 Months';
 };
 
+const normalizeSubtopicBucketKey = (subtopic) => {
+  const cleaned = String(subtopic ?? '').trim().toLowerCase();
+  return cleaned || '__default__';
+};
+
+const cloneMaterialsArray = (items) => {
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => {
+    if (item && typeof item === 'object' && !(item instanceof File)) {
+      try {
+        return structuredClone(item);
+      } catch {
+        return { ...item };
+      }
+    }
+    return item;
+  });
+};
+
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
@@ -234,6 +258,77 @@ export default function App() {
   const [preselectedSubject, setPreselectedSubject] = useState(null);
   const [replayDrillFile, setReplayDrillFile] = useState(null);
   const [rankUpData, setRankUpData] = useState(null);
+
+  const [bossSession, setBossSession] = useState(null);
+  const [selectedArenaMode, setSelectedArenaMode] = useState('classic');
+
+  // Subject- and subtopic-keyed material cache preserved across Change Mode, Redo, and fresh raids
+  const [materialsBySubject, setMaterialsBySubject] = useState({});
+
+  const handleSaveSubjectMaterials = (subjectId, patch) => {
+    if (!subjectId || !patch) return;
+
+    setMaterialsBySubject((prev) => {
+      const existingSubject = prev[subjectId] || {
+        files: [],
+        subtopics: [],
+        selectedSubtopic: '',
+        format: null,
+        timerOn: null,
+        savedFileNames: [],
+        bySubtopic: {},
+      };
+
+      const targetSubtopic =
+        patch.selectedSubtopic !== undefined
+          ? patch.selectedSubtopic
+          : patch.subtopic !== undefined
+            ? patch.subtopic
+            : existingSubject.selectedSubtopic;
+
+      const bucketKey = normalizeSubtopicBucketKey(targetSubtopic);
+      const existingBySubtopic = existingSubject.bySubtopic || {};
+      const existingBucket = existingBySubtopic[bucketKey] || {
+        files: [],
+        savedFileNames: [],
+        format: null,
+        timerOn: null,
+      };
+
+      const nextBucketFiles =
+        patch.files !== undefined
+          ? cloneMaterialsArray(patch.files)
+          : cloneMaterialsArray(existingBucket.files);
+
+      const nextBucketSavedNames =
+        patch.savedFileNames !== undefined
+          ? [...patch.savedFileNames]
+          : [...(existingBucket.savedFileNames || [])];
+
+      const nextBySubtopic = {
+        ...existingBySubtopic,
+        [bucketKey]: {
+          ...existingBucket,
+          files: nextBucketFiles,
+          savedFileNames: nextBucketSavedNames,
+          format: patch.format !== undefined ? patch.format : existingBucket.format,
+          timerOn: patch.timerOn !== undefined ? patch.timerOn : existingBucket.timerOn,
+        },
+      };
+
+      return {
+        ...prev,
+        [subjectId]: {
+          ...existingSubject,
+          ...patch,
+          selectedSubtopic: targetSubtopic,
+          files: nextBucketFiles,
+          savedFileNames: nextBucketSavedNames,
+          bySubtopic: nextBySubtopic,
+        },
+      };
+    });
+  };
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -320,6 +415,7 @@ export default function App() {
 
   const menuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'quests', label: 'Daily Quests', icon: Flame },
     { id: 'registration', label: 'Subject Folders', icon: FolderPlus },
     { id: 'generator', label: 'Question Generator', icon: Swords },
     { id: 'records', label: 'Academic Records', icon: Database },
@@ -398,6 +494,9 @@ export default function App() {
     setShowNewSeasonModal(false);
     setPreselectedSubject(null);
     setReplayDrillFile(null);
+    setBossSession(null);
+    setSelectedArenaMode('classic');
+    setMaterialsBySubject({});
     setTabHistory([]);
     setActiveTab('dashboard');
   };
@@ -413,6 +512,9 @@ export default function App() {
     setWeaknesses([]);
     setPreselectedSubject(null);
     setReplayDrillFile(null);
+    setBossSession(null);
+    setSelectedArenaMode('classic');
+    setMaterialsBySubject({});
     setTabHistory([]);
     setShowNewSeasonModal(false);
     const archived = await getArchivedSeasons().catch(() => []);
@@ -447,6 +549,11 @@ export default function App() {
     const targetFolder = registeredSubjects.find((s) => s.id === id);
     await deleteSubject(id);
     setRegisteredSubjects((prev) => prev.filter((s) => s.id !== id));
+    setMaterialsBySubject((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     if (targetFolder) {
       setMatchHistory((prev) =>
         prev.filter((m) => m.topic.trim().toLowerCase() !== targetFolder.name.trim().toLowerCase())
@@ -472,8 +579,8 @@ export default function App() {
     }
   };
 
-  const handleCompleteDrill = ({ result }) => {
-    if (result.tierChanged) {
+  const handleCompleteDrill = ({ result } = {}) => {
+    if (result?.tierChanged) {
       setRankUpData({
         oldTier: result.oldTier,
         newTier: result.newTier,
@@ -495,6 +602,54 @@ export default function App() {
       if (drills) setMatchHistory(drills.map(mapDrill));
       if (weak) setWeaknesses(weak);
     });
+  };
+
+  const handleAwardQuestStars = (rewardStars) => {
+    const amount = Number(rewardStars || 0);
+    if (!amount) return;
+    setTotalStars((prev) => {
+      const current = Number(prev || 0);
+      const nextStars = Math.max(0, current + amount);
+      const prevTier = getRankInfo(current, systemConfig.tiers).currentTier;
+      const nextTier = getRankInfo(nextStars, systemConfig.tiers).currentTier;
+      if (nextTier.name !== prevTier.name) {
+        setRankUpData({
+          oldTier: prevTier,
+          newTier: nextTier,
+          starsEarned: amount,
+          totalStars: nextStars
+        });
+      }
+      return nextStars;
+    });
+  };
+
+  const handleClaimQuestRemote = async ({ questKey, questDate }) => {
+    const res = await claimDailyQuest({ questKey, questDate });
+    const prevStars = Number(totalStars || 0);
+    const nextStars =
+      typeof res?.totalStars === 'number'
+        ? res.totalStars
+        : Math.max(0, prevStars + Number(res?.starsAwarded || 0));
+
+    setTotalStars(nextStars);
+
+    const prevTier = getRankInfo(prevStars, systemConfig.tiers).currentTier;
+    const nextTier = getRankInfo(nextStars, systemConfig.tiers).currentTier;
+    if (res?.tierChanged || nextTier.name !== prevTier.name) {
+      setRankUpData({
+        oldTier: res?.oldTier || prevTier,
+        newTier: res?.newTier || nextTier,
+        starsEarned: res?.starsAwarded ?? Math.max(0, nextStars - prevStars),
+        totalStars: nextStars
+      });
+    }
+    return res;
+  };
+
+  const handleLaunchBossFight = (session) => {
+    setBossSession(session);
+    navigateToTab('boss-fight');
   };
 
   const handleDeleteDrillFile = async (drillId) => {
@@ -529,16 +684,29 @@ export default function App() {
   const handleSelectBookForGenerator = (subjectFolder) => {
     setReplayDrillFile(null);
     setPreselectedSubject(subjectFolder);
-    navigateToTab('generator');
+    navigateToTab('mode-select');
   };
 
   const handleReplaySavedFile = (drillFile) => {
     setPreselectedSubject(null);
-    setReplayDrillFile(drillFile);
+    const clonedDrill = drillFile
+      ? {
+        ...drillFile,
+        id: drillFile.id,
+        topic: drillFile.topic,
+        subtopic: drillFile.subtopic,
+        materialFiles: cloneMaterialsArray(drillFile.materialFiles || drillFile.materials || []),
+      }
+      : null;
+    setReplayDrillFile(clonedDrill);
     navigateToTab('generator');
   };
 
   const handleSelectTab = (id) => {
+    if (id === 'generator') {
+      navigateToTab('mode-select', { clearReplay: true, clearPreselected: true });
+      return;
+    }
     navigateToTab(id, {
       clearReplay: id === 'generator',
       clearPreselected: id === 'generator'
@@ -610,7 +778,7 @@ export default function App() {
     <>
       <GameShell
         menuItems={menuItems}
-        activeTab={activeTab}
+        activeTab={activeTab === 'mode-select' || activeTab === 'boss-fight' ? 'generator' : activeTab}
         onSelectTab={handleSelectTab}
         canGoBack={tabHistory.length > 0 || activeTab !== 'dashboard'}
         onGoBack={handleGoBack}
@@ -632,7 +800,20 @@ export default function App() {
             weakTopics={weaknesses.map((w) => w.topic).filter((t, i, arr) => arr.indexOf(t) === i)}
             onUpdateSeason={handleUpdateSeason}
             onStartNewSeason={() => setShowNewSeasonModal(true)}
-            onNavigate={(tab) => navigateToTab(tab)}
+            onNavigate={(tab) => navigateToTab(tab === 'generator' ? 'mode-select' : tab)}
+          />
+        )}
+
+        {activeTab === 'quests' && (
+          <DailyQuests
+            userId={currentUser?.id || 'default'}
+            matchHistory={matchHistory}
+            winStreak={winStreak}
+            passTarget={systemConfig.passTarget}
+            onAwardStars={handleAwardQuestStars}
+            onClaimQuestRemote={isGuest ? undefined : handleClaimQuestRemote}
+            onNavigate={(tab) => navigateToTab(tab === 'generator' ? 'mode-select' : tab)}
+            isGuest={isGuest}
           />
         )}
 
@@ -648,21 +829,51 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'mode-select' && (
+          <ArenaModeSelect
+            initialMode={selectedArenaMode}
+            selectedSubject={preselectedSubject}
+            onConfirm={(mode) => {
+              setSelectedArenaMode(mode);
+              navigateToTab('generator');
+            }}
+          />
+        )}
+
         {activeTab === 'generator' && (
           <QuestionGenerator
+            arenaMode={selectedArenaMode}
             rankInfo={rankInfo}
             registeredSubjects={registeredSubjects}
             preselectedSubject={preselectedSubject}
             onClearPreselectedSubject={() => setPreselectedSubject(null)}
             replayDrillFile={replayDrillFile}
             onClearReplay={() => setReplayDrillFile(null)}
+            materialsBySubject={materialsBySubject}
+            onSaveSubjectMaterials={handleSaveSubjectMaterials}
             onCompleteDrill={handleCompleteDrill}
+            onLaunchBossFight={handleLaunchBossFight}
             onNavigate={(tab) => navigateToTab(tab)}
             isGuest={isGuest}
             defaultFormat={preferences.defaultFormat}
             defaultTimer={preferences.defaultTimer}
             countdownMinutes={systemConfig.countdownMinutes}
             passTarget={systemConfig.passTarget}
+          />
+        )}
+
+        {activeTab === 'boss-fight' && (
+          <BossFight
+            session={bossSession}
+            rankInfo={rankInfo}
+            passTarget={systemConfig.passTarget}
+            onCompleteDrill={handleCompleteDrill}
+            onRequestFreshQuestions={() => {
+              setBossSession(null);
+              navigateToTab('mode-select');
+            }}
+            onNavigate={(tab) => navigateToTab(tab)}
+            onExit={() => handleGoBack()}
           />
         )}
 

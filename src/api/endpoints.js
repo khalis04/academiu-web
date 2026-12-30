@@ -78,6 +78,8 @@ export const createDrill = ({
 };
 
 export const submitDrill = (id, body) => api.post(`/api/drills/${id}/submit`, body);
+export const checkDrillAnswer = (id, body) => api.post(`/api/drills/${id}/answer`, body);
+export const requestFiftyFifty = (id, body) => api.post(`/api/drills/${id}/fifty-fifty`, body);
 export const getDrills = (params = {}) => {
     const query = new URLSearchParams();
     if (params.subjectId) query.set('subjectId', params.subjectId);
@@ -87,6 +89,13 @@ export const getDrills = (params = {}) => {
 };
 export const getDrill = (id) => api.get(`/api/drills/${id}`);
 export const deleteDrill = (id) => api.delete(`/api/drills/${id}`);
+
+// --- quests (non-AI reward claims) ---
+export const getDailyQuests = (date) =>
+    api.get(`/api/quests/daily${date ? `?date=${encodeURIComponent(date)}` : ''}`);
+
+export const claimDailyQuest = ({ questKey, questDate }) =>
+    api.post(`/api/quests/daily/${encodeURIComponent(questKey)}/claim`, { questDate });
 
 // --- weaknesses ---
 export const getWeaknesses = (seasonId) =>

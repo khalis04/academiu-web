@@ -1,10 +1,12 @@
-"""Drills: create with AI, submit and grade, list, detail, delete."""
+"""Drills: create with AI, live check & 50:50 lifeline, submit and grade, list, detail, delete."""
 import json
+import random
 from datetime import datetime, timezone
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import ai, config
 from ..db import get_db
@@ -20,6 +22,28 @@ SESSION_COLS = (
     "submitted_at,session_at,time_spent_seconds,correct_count,total_questions,score,"
     "stars_earned,star_delta,streak_event,note"
 )
+
+
+class DrillAnswerCheck(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    question_id: UUID = Field(alias="questionId")
+    answer: str = ""
+
+
+class DrillFiftyFiftyRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    question_id: UUID = Field(alias="questionId")
+
+
+def _find_correct_letter(question_row: dict) -> str | None:
+    if question_row.get("format") != "MCQ":
+        return None
+    for letter in ("A", "B", "C", "D"):
+        if question_row.get(f"option_{letter.lower()}") is None:
+            continue
+        if grade_answer("MCQ", letter, question_row["correct_answer"]):
+            return letter
+    return None
 
 
 def _normalize_format(value: str) -> str:
@@ -200,6 +224,211 @@ def create_drill(
     return {"drillId": session["session_id"], "questions": out}
 
 
+@router.post("/{drill_id}/answer")
+def check_drill_answer(
+    drill_id: UUID,
+    body: DrillAnswerCheck,
+    user: Annotated[dict[str, Any], Depends(require_student)],
+) -> dict:
+    drill_id_str = str(drill_id)
+    qid_str = str(body.question_id)
+    db = get_db()
+
+    session = (
+        db.table("practice_session")
+        .select("session_id,status")
+        .eq("session_id", drill_id_str)
+        .eq("user_id", user["user_id"])
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not session:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Drill not found")
+    if session[0]["status"] != "in_progress":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Drill already submitted")
+
+    q_rows = (
+        db.table("question")
+        .select("question_id,option_a,option_b,option_c,option_d,correct_answer,explanation,format")
+        .eq("session_id", drill_id_str)
+        .eq("question_id", qid_str)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not q_rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    q = q_rows[0]
+
+    # Return existing locked verdict if already answered (first choice wins)
+    existing = (
+        db.table("drill_answer_lock")
+        .select("student_answer,is_correct")
+        .eq("session_id", drill_id_str)
+        .eq("question_id", qid_str)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if existing:
+        row = existing[0]
+        return {
+            "questionId": qid_str,
+            "studentAnswer": row["student_answer"],
+            "isCorrect": row["is_correct"],
+            "correctAnswer": q["correct_answer"],
+            "correctLetter": _find_correct_letter(q),
+            "explanation": q["explanation"],
+            "locked": True,
+        }
+
+    ok = bool(grade_answer(q["format"], body.answer, q["correct_answer"]))
+    try:
+        db.table("drill_answer_lock").insert({
+            "session_id": drill_id_str,
+            "question_id": qid_str,
+            "student_answer": body.answer,
+            "is_correct": ok,
+        }).execute()
+    except Exception:
+        # Handle rapid double-click racing the primary key constraint
+        raced = (
+            db.table("drill_answer_lock")
+            .select("student_answer,is_correct")
+            .eq("session_id", drill_id_str)
+            .eq("question_id", qid_str)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if raced:
+            row = raced[0]
+            return {
+                "questionId": qid_str,
+                "studentAnswer": row["student_answer"],
+                "isCorrect": row["is_correct"],
+                "correctAnswer": q["correct_answer"],
+                "correctLetter": _find_correct_letter(q),
+                "explanation": q["explanation"],
+                "locked": True,
+            }
+        raise
+
+    return {
+        "questionId": qid_str,
+        "studentAnswer": body.answer,
+        "isCorrect": ok,
+        "correctAnswer": q["correct_answer"],
+        "correctLetter": _find_correct_letter(q),
+        "explanation": q["explanation"],
+        "locked": False,
+    }
+
+
+@router.post("/{drill_id}/fifty-fifty")
+def drill_fifty_fifty(
+    drill_id: UUID,
+    body: DrillFiftyFiftyRequest,
+    user: Annotated[dict[str, Any], Depends(require_student)],
+) -> dict:
+    drill_id_str = str(drill_id)
+    qid_str = str(body.question_id)
+    db = get_db()
+
+    session = (
+        db.table("practice_session")
+        .select("session_id,status,format")
+        .eq("session_id", drill_id_str)
+        .eq("user_id", user["user_id"])
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not session:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Drill not found")
+    if session[0]["status"] != "in_progress":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Drill already submitted")
+    if session[0]["format"] != "MCQ":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "50:50 is only available for MCQ drills")
+
+    q_rows = (
+        db.table("question")
+        .select("question_id,option_a,option_b,option_c,option_d,correct_answer,format")
+        .eq("session_id", drill_id_str)
+        .eq("question_id", qid_str)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not q_rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    q = q_rows[0]
+
+    existing = (
+        db.table("drill_lifeline")
+        .select("question_id,eliminated_letters,eliminated_indices")
+        .eq("session_id", drill_id_str)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if existing:
+        if existing[0]["question_id"] == qid_str:
+            return {
+                "questionId": qid_str,
+                "eliminatedLetters": existing[0]["eliminated_letters"],
+                "eliminatedIndices": existing[0]["eliminated_indices"],
+                "alreadyUsed": True,
+            }
+        raise HTTPException(status.HTTP_409_CONFLICT, "50:50 already used for this drill")
+
+    wrong = [
+        (idx, letter)
+        for idx, letter in enumerate(("A", "B", "C", "D"))
+        if q.get(f"option_{letter.lower()}") is not None
+        and not grade_answer("MCQ", letter, q["correct_answer"])
+    ]
+    remove_count = min(2, max(0, len(wrong) - 1))
+    picked = sorted(random.sample(wrong, remove_count), key=lambda pair: pair[0])
+    eliminated_indices = [idx for idx, _ in picked]
+    eliminated_letters = [letter for _, letter in picked]
+
+    try:
+        db.table("drill_lifeline").insert({
+            "session_id": drill_id_str,
+            "question_id": qid_str,
+            "eliminated_letters": eliminated_letters,
+            "eliminated_indices": eliminated_indices,
+        }).execute()
+    except Exception:
+        raced = (
+            db.table("drill_lifeline")
+            .select("question_id,eliminated_letters,eliminated_indices")
+            .eq("session_id", drill_id_str)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if raced and raced[0]["question_id"] == qid_str:
+            return {
+                "questionId": qid_str,
+                "eliminatedLetters": raced[0]["eliminated_letters"],
+                "eliminatedIndices": raced[0]["eliminated_indices"],
+                "alreadyUsed": True,
+            }
+        if raced:
+            raise HTTPException(status.HTTP_409_CONFLICT, "50:50 already used for this drill")
+        raise
+
+    return {
+        "questionId": qid_str,
+        "eliminatedLetters": eliminated_letters,
+        "eliminatedIndices": eliminated_indices,
+        "alreadyUsed": False,
+    }
+
+
 @router.post("/{drill_id}/submit")
 def submit_drill(drill_id: UUID, body: DrillSubmit, user: Annotated[dict[str, Any], Depends(require_student)]) -> dict:
     drill_id = str(drill_id)
@@ -224,6 +453,16 @@ def submit_drill(drill_id: UUID, body: DrillSubmit, user: Annotated[dict[str, An
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Too many answers for this drill")
 
     given_by_id = {a.question_id: a.answer for a in body.answers}
+    locked_rows = (
+        db.table("drill_answer_lock")
+        .select("question_id,student_answer")
+        .eq("session_id", drill_id)
+        .execute()
+        .data
+    )
+    for lr in locked_rows:
+        given_by_id[lr["question_id"]] = lr["student_answer"]
+
     attempts, review = [], []
     correct = 0
     wrong_by_skill: dict[str, int] = {}

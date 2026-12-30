@@ -1,40 +1,101 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+    Swords,
+    Flame,
     Upload,
     Clock,
-    Star,
+    Lock,
+    Sparkles,
+    FileText,
+    X,
+    AlertCircle,
     CheckCircle2,
     XCircle,
     RotateCcw,
-    FastForward,
-    LogOut,
-    Eye,
-    AlertCircle,
-    FileCheck,
-    FolderPlus,
-    Swords,
-    Sparkles,
-    Folder,
-    Flame,
-    Lock,
-    X
+    Star,
+    Trophy,
+    Eye
 } from 'lucide-react';
 import { RankCrest } from '../App';
-import { detectSubtopics, verifySubtopic, createDrill, submitDrill } from '../api/endpoints';
-import { mapDrillResult } from '../api/mappers';
+import {
+    createDrill,
+    detectSubtopics,
+    submitDrill
+} from '../api/endpoints';
+import * as mappers from '../api/mappers';
 
-const MAX_FILES = 5;
-const MAX_BYTES = 10 * 1024 * 1024;
-const ALLOWED_EXTENSIONS = ['.pdf', '.pptx', '.txt'];
+const safeMapDrillResult = (result, fallbackMeta) => {
+    if (typeof mappers.mapDrillResult === 'function') {
+        return mappers.mapDrillResult(result, fallbackMeta);
+    }
+    return {
+        topic: fallbackMeta?.topic || 'Subject',
+        subtopic: fallbackMeta?.subtopic || 'Overview',
+        correct: result?.correct ?? 0,
+        total: result?.total ?? 0,
+        score: result?.score ?? 0,
+        timeSpent: result?.timeSpent ?? '00:00',
+        starsEarned: result?.starsEarned ?? 0,
+        starDelta: result?.starDelta ?? result?.starsEarned ?? 0
+    };
+};
+
+const normalizeFileNames = (drillFile) => {
+    if (!drillFile) return [];
+    if (Array.isArray(drillFile.fileNames)) return drillFile.fileNames.filter(Boolean);
+    if (typeof drillFile.fileName === 'string' && drillFile.fileName.trim()) {
+        return drillFile.fileName
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+    }
+    return [];
+};
+
+const normalizeSubtopicBucketKey = (subtopic) => {
+    const cleaned = String(subtopic ?? '').trim().toLowerCase();
+    return cleaned || '__default__';
+};
+
+const getSubtopicBucket = (entry, subtopic) => {
+    if (!entry) return null;
+    const key = normalizeSubtopicBucketKey(subtopic);
+    return entry.bySubtopic?.[key] || null;
+};
+
+const extractApiErrorMessage = (err) => {
+    if (!err) return 'Could not generate questions. Please try again.';
+    const detail = err?.detail ?? err?.message ?? err;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+        const msgs = detail
+            .map((item) => {
+                if (typeof item === 'string') return item;
+                const loc = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : '';
+                const msg = item?.msg || JSON.stringify(item);
+                return loc ? `${loc}: ${msg}` : msg;
+            })
+            .filter(Boolean);
+        if (msgs.length > 0) return msgs.join(' | ');
+    }
+    if (typeof detail === 'object') {
+        return detail.msg || JSON.stringify(detail);
+    }
+    return 'Could not generate questions. Please try again.';
+};
 
 export default function QuestionGenerator({
+    arenaMode = 'classic',
     rankInfo,
     registeredSubjects = [],
     preselectedSubject = null,
     onClearPreselectedSubject,
-    replayDrillFile,
+    replayDrillFile = null,
     onClearReplay,
+    materialsBySubject = {},
+    onSaveSubjectMaterials,
     onCompleteDrill,
+    onLaunchBossFight,
     onNavigate,
     isGuest = false,
     defaultFormat = 'MCQ',
@@ -42,853 +103,379 @@ export default function QuestionGenerator({
     countdownMinutes = 5,
     passTarget = 60
 }) {
-    const [selectedSubjectId, setSelectedSubjectId] = useState(
-        registeredSubjects.length > 0 ? registeredSubjects[0].id : ''
-    );
-    const [attachedFiles, setAttachedFiles] = useState([]);
-    const [format, setFormat] = useState(defaultFormat);
-    const [subtopic, setSubtopic] = useState('');
-    const [suggestions, setSuggestions] = useState([]);
-    const [detecting, setDetecting] = useState(false);
-    const [timerOn, setTimerOn] = useState(defaultTimer);
-    const [formError, setFormError] = useState('');
-    const [isRedoMode, setIsRedoMode] = useState(false);
-    const [redoDrillId, setRedoDrillId] = useState(null);
-    const [isDragging, setIsDragging] = useState(false);
+    const isBossMode = arenaMode === 'boss';
+    const submitMode = isBossMode ? 'boss' : 'normal';
+    const isSubjectLocked = Boolean(preselectedSubject?.id);
 
-    // Phases: 'setup' | 'loading' | 'playing' | 'result' | 'review'
+    const [selectedSubjectId, setSelectedSubjectId] = useState(
+        () => preselectedSubject?.id || registeredSubjects[0]?.id || ''
+    );
+
+    const [format, setFormat] = useState(defaultFormat);
+    const [timerOn, setTimerOn] = useState(Boolean(defaultTimer));
+    const [files, setFiles] = useState([]);
+    const [savedFileNames, setSavedFileNames] = useState([]);
+    const [subtopics, setSubtopics] = useState([]);
+    const [selectedSubtopic, setSelectedSubtopic] = useState('');
+    const [loadingSubtopics, setLoadingSubtopics] = useState(false);
+
     const [phase, setPhase] = useState('setup');
-    const [questions, setQuestions] = useState([]);
-    const [drillId, setDrillId] = useState(null);
-    const [currentIdx, setCurrentIdx] = useState(0);
-    const [userAnswers, setUserAnswers] = useState({});
+    const [error, setError] = useState('');
+    const [activeDrill, setActiveDrill] = useState(null);
+    const [currentQIndex, setCurrentQIndex] = useState(0);
+    const [answers, setAnswers] = useState({});
+    const [startedAt, setStartedAt] = useState(null);
     const [seconds, setSeconds] = useState(0);
-    const [submitting, setSubmitting] = useState(false);
     const [lastResult, setLastResult] = useState(null);
     const [review, setReview] = useState([]);
-    const startedAtRef = useRef(0);
-    const limitRef = useRef(0);
-    const fileInputRef = useRef(null);
+    const [showReview, setShowReview] = useState(false);
 
-    const selectedSubject = registeredSubjects.find((s) => s.id === selectedSubjectId);
-    const isReadyToStart = Boolean(selectedSubjectId) && attachedFiles.length > 0;
+    const hydratedSubjectRef = useRef('');
+    const activeReplayIdRef = useRef(null);
 
-    // Auto-fill Choose subject when user clicks a book/folder (stays on setup, does not enter arena)
-    useEffect(() => {
-        if (!preselectedSubject) return;
+    const effectiveCountdownMinutes = isBossMode
+        ? Math.max(1, Number(countdownMinutes) || 10)
+        : Math.max(1, Number(countdownMinutes) || 5);
 
-        const targetTitle =
-            typeof preselectedSubject === 'string'
-                ? preselectedSubject
-                : preselectedSubject?.name || preselectedSubject?.title || '';
-        const targetId =
-            typeof preselectedSubject === 'object' ? preselectedSubject?.id : null;
-
-        const matched = registeredSubjects.find((s) => {
-            if (targetId && String(s.id) === String(targetId)) return true;
-            return (s.name || '').trim().toLowerCase() === targetTitle.trim().toLowerCase();
-        });
-
-        if (matched) {
-            setSelectedSubjectId(matched.id);
+    const resetSetupForFreshMatch = useCallback((nextSubjectId) => {
+        if (typeof nextSubjectId === 'string') {
+            setSelectedSubjectId(nextSubjectId);
         }
+        setFiles([]);
+        setSavedFileNames([]);
+        setSubtopics([]);
+        setSelectedSubtopic('');
+        setFormat(defaultFormat);
+        setTimerOn(Boolean(defaultTimer));
+        setError('');
+    }, [defaultFormat, defaultTimer]);
 
-        setIsRedoMode(false);
-        setRedoDrillId(null);
-        setFormError('');
-        setPhase('setup');
-
-        if (onClearPreselectedSubject) {
-            onClearPreselectedSubject();
-        }
-    }, [preselectedSubject, registeredSubjects, onClearPreselectedSubject]);
-
-    // Keep the subject selection valid as folders change.
     useEffect(() => {
-        if (!selectedSubjectId && registeredSubjects.length > 0) {
+        if (replayDrillFile) return;
+        if (preselectedSubject?.id) {
+            hydratedSubjectRef.current = preselectedSubject.id;
+            resetSetupForFreshMatch(preselectedSubject.id);
+        } else if (!selectedSubjectId && registeredSubjects.length > 0) {
             setSelectedSubjectId(registeredSubjects[0].id);
         }
-    }, [registeredSubjects, selectedSubjectId]);
+    }, [preselectedSubject, registeredSubjects, selectedSubjectId, replayDrillFile, resetSetupForFreshMatch]);
 
-    // Saved preferences are the defaults for every new Match Setup.
     useEffect(() => {
-        if (phase !== 'setup') return;
-        setFormat(defaultFormat);
-        setTimerOn(defaultTimer);
-    }, [defaultFormat, defaultTimer, phase]);
+        if (!selectedSubjectId || hydratedSubjectRef.current === selectedSubjectId) return;
+        hydratedSubjectRef.current = selectedSubjectId;
 
-    // Redo: prefill subject, subtopic, format, and previous study materials.
+        if (!replayDrillFile) {
+            setFiles([]);
+            setSavedFileNames([]);
+            setSubtopics([]);
+            setSelectedSubtopic('');
+            setFormat(defaultFormat);
+            setTimerOn(Boolean(defaultTimer));
+        }
+    }, [selectedSubjectId, replayDrillFile, defaultFormat, defaultTimer]);
+
     useEffect(() => {
-        if (!replayDrillFile) return;
-
-        const matching = registeredSubjects.find(
-            (s) => s.name.trim().toLowerCase() === (replayDrillFile.topic || '').trim().toLowerCase()
-        );
-        if (matching) setSelectedSubjectId(matching.id);
-
-        setSubtopic(replayDrillFile.subtopic || '');
-        setFormat(replayDrillFile.format === 'Fill-in-the-Blank' ? 'Fill-in-the-Blank' : 'MCQ');
-
-        let prevFiles = [];
-        if (Array.isArray(replayDrillFile.files) && replayDrillFile.files.length > 0) {
-            prevFiles = replayDrillFile.files.map((f, idx) => ({
-                id: `prev-${Date.now()}-${idx}`,
-                name: f.name,
-                file: f,
-                isPrevious: true
-            }));
-        } else if (replayDrillFile.fileName) {
-            prevFiles = replayDrillFile.fileName
-                .split(/\s*(?:,|\+)\s*/)
-                .map((name) => name.trim())
-                .filter(Boolean)
-                .map((name, idx) => ({
-                    id: `prev-${Date.now()}-${idx}`,
-                    name,
-                    file: null,
-                    isPrevious: true
-                }));
-        }
-
-        setAttachedFiles(prevFiles.slice(0, MAX_FILES));
-        setIsRedoMode(true);
-        setRedoDrillId(replayDrillFile.id || replayDrillFile.drillId || null);
-        setSuggestions([]);
-        setFormError('');
-        setPhase('setup');
-        if (onClearReplay) onClearReplay();
-    }, [replayDrillFile, onClearReplay, registeredSubjects]);
-
-    // Countdown / count-up while playing.
-    useEffect(() => {
-        if (phase !== 'playing') return undefined;
-        const tick = () => {
-            const elapsed = Math.floor((Date.now() - startedAtRef.current) / 1000);
-            setSeconds(timerOn ? Math.max(0, limitRef.current - elapsed) : elapsed);
-        };
-        tick();
-        const interval = setInterval(tick, 1000);
-        return () => clearInterval(interval);
-    }, [phase, timerOn]);
-
-    // Auto-submit when the countdown reaches zero.
-    useEffect(() => {
-        if (phase === 'playing' && timerOn && seconds === 0) {
-            handleSubmitDrill(true);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [seconds, phase, timerOn]);
-
-    const formatTime = (secs) => {
-        const safeSecs = Math.max(0, secs);
-        const mins = String(Math.floor(safeSecs / 60)).padStart(2, '0');
-        const rem = String(safeSecs % 60).padStart(2, '0');
-        return `${mins}:${rem}`;
-    };
-
-    const runDetect = async (files) => {
-        if (isRedoMode) return;
-        const realFiles = files.filter((f) => f.file).map((f) => f.file);
-        if (realFiles.length === 0) return;
-        setDetecting(true);
-        setSuggestions([]);
-        try {
-            const data = await detectSubtopics(realFiles, selectedSubject?.name);
-            setSuggestions(data?.subtopics || []);
-        } catch {
-            setSuggestions([]);
-        } finally {
-            setDetecting(false);
-        }
-    };
-
-    const processSelectedFiles = (fileList) => {
-        const selected = Array.from(fileList || []);
-        if (selected.length === 0) return;
-
-        const errors = [];
-        const valid = [];
-        selected.forEach((file) => {
-            const lower = file.name.toLowerCase();
-            if (!ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-                errors.push(`${file.name}: only .pdf, .pptx and .txt files are allowed`);
-            } else if (file.size > MAX_BYTES) {
-                errors.push(`${file.name}: each file must be at most 10 MB`);
-            } else {
-                valid.push({ id: `upload-${Date.now()}-${Math.random()}`, name: file.name, file });
-            }
-        });
-
-        const next = [...attachedFiles, ...valid].slice(0, MAX_FILES);
-        if (next.length < [...attachedFiles, ...valid].length) {
-            errors.push(`At most ${MAX_FILES} files per drill.`);
-        }
-        setAttachedFiles(next);
-        setFormError(errors.join(' '));
-        runDetect(next);
-    };
-
-    const handleAddFiles = (e) => {
-        processSelectedFiles(e.target.files);
-        e.target.value = '';
-    };
-
-    const handleDropFiles = (e) => {
-        e.preventDefault();
-        setIsDragging(false);
-        processSelectedFiles(e.dataTransfer?.files);
-    };
-
-    const handleRemoveFile = (fileId) => {
-        setAttachedFiles((prev) => prev.filter((item) => item.id !== fileId));
-        setSuggestions([]);
-    };
-
-    const generateDrill = async () => {
-        setFormError('');
-        setPhase('loading');
-        try {
-            const data = await createDrill({
-                subjectId: selectedSubjectId,
-                subtopic: subtopic.trim(),
-                format,
-                timerOn,
-                files: attachedFiles.filter((f) => f.file).map((f) => f.file),
-                ...(isRedoMode && redoDrillId
-                    ? {
-                        redoDrillId,
-                        keptPreviousFiles: attachedFiles
-                            .filter((f) => f.isPrevious)
-                            .map((f) => f.name)
-                    }
-                    : {})
-            });
-            setDrillId(data.drillId);
-            setQuestions(data.questions || []);
-            setUserAnswers({});
-            setCurrentIdx(0);
-            const limit = Math.max(1, Number(countdownMinutes) || 5) * 60;
-            limitRef.current = limit;
-            startedAtRef.current = Date.now();
-            setSeconds(timerOn ? limit : 0);
-            setPhase('playing');
-        } catch (err) {
-            setPhase('setup');
-            setFormError(
-                err?.status === 429 || err?.status === 503
-                    ? 'The AI is busy, try again in a minute.'
-                    : err?.detail || 'Could not generate the drill. Please try again.'
-            );
-        }
-    };
-
-    const handleStartDrill = async (e) => {
-        if (e) e.preventDefault();
-        if (!isReadyToStart) {
-            setFormError('Select a folder and attach at least one study file.');
+        if (!replayDrillFile) {
+            activeReplayIdRef.current = null;
             return;
         }
-        setFormError('');
 
-        const typedSubtopic = subtopic.trim();
-        const realFiles = attachedFiles.filter((f) => f.file).map((f) => f.file);
-        if (!isRedoMode && typedSubtopic && !suggestions.includes(typedSubtopic) && realFiles.length > 0) {
-            try {
-                const checked = await verifySubtopic(realFiles, typedSubtopic);
-                if (checked && checked.exists === false) {
-                    setFormError(
-                        'This subtopic was not found in the uploaded material. Pick a suggestion or try another name.'
-                    );
-                    return;
-                }
-            } catch (err) {
-                setFormError(err?.detail || 'Could not verify the subtopic. Please try again.');
-                return;
-            }
+        const replayId = replayDrillFile.id ?? replayDrillFile.drillId ?? replayDrillFile;
+        if (activeReplayIdRef.current === replayId) return;
+        activeReplayIdRef.current = replayId;
+
+        let targetSubjectId = replayDrillFile.subjectId || '';
+        if (!targetSubjectId && replayDrillFile.topic) {
+            const matched = registeredSubjects.find(
+                (s) => s.name.trim().toLowerCase() === replayDrillFile.topic.trim().toLowerCase()
+            );
+            if (matched) targetSubjectId = matched.id;
+        }
+        if (targetSubjectId) {
+            hydratedSubjectRef.current = targetSubjectId;
+            setSelectedSubjectId(targetSubjectId);
         }
 
-        await generateDrill();
+        const replayNames = normalizeFileNames(replayDrillFile);
+        const replaySubtopic = replayDrillFile.subtopic || '';
+
+        setFiles([]);
+        setSavedFileNames(replayNames);
+        setSelectedSubtopic(replaySubtopic);
+        setSubtopics(replaySubtopic ? [replaySubtopic] : []);
+        setError('');
+
+        if (replayDrillFile.format) {
+            setFormat(replayDrillFile.format === 'FILL_BLANK' ? 'Fill-in-the-Blank' : 'MCQ');
+        } else {
+            setFormat(defaultFormat);
+        }
+
+        if (typeof replayDrillFile.timerOn === 'boolean') {
+            setTimerOn(replayDrillFile.timerOn);
+        } else {
+            setTimerOn(Boolean(defaultTimer));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [replayDrillFile, registeredSubjects, defaultFormat, defaultTimer]);
+
+    const handleSubmitClassic = useCallback(
+        async (autoSubmitted = false) => {
+            if (!activeDrill) return;
+            setPhase('loading');
+            try {
+                const payload = {
+                    answers: (activeDrill.questions || []).map((q) => ({
+                        questionId: q.id,
+                        answer: answers[q.id] || ''
+                    })),
+                    timeSpentSeconds: Math.max(
+                        0,
+                        Math.floor((Date.now() - (startedAt || Date.now())) / 1000)
+                    ),
+                    autoSubmitted
+                };
+                const data = await submitDrill(activeDrill.drillId, payload);
+                const mapped = safeMapDrillResult(data?.result, {
+                    topic: activeDrill.subjectName,
+                    subtopic: activeDrill.subtopic,
+                    fileName: activeDrill.fileName,
+                    format: activeDrill.format
+                });
+                setLastResult(mapped);
+                setReview(Array.isArray(data?.review) ? data.review : []);
+                setCurrentQIndex(0);
+                setPhase('result');
+                onCompleteDrill?.({ result: data?.result });
+            } catch (err) {
+                setError(extractApiErrorMessage(err));
+                setPhase('quiz');
+            }
+        },
+        [activeDrill, answers, onCompleteDrill, startedAt]
+    );
+
+    useEffect(() => {
+        if (phase !== 'quiz' || !startedAt || !activeDrill) return undefined;
+        const isCountdown = Boolean(activeDrill.timerOn);
+        const limit = effectiveCountdownMinutes * 60;
+        const interval = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+            if (isCountdown) {
+                const rem = Math.max(0, limit - elapsed);
+                setSeconds(rem);
+                if (rem === 0) {
+                    clearInterval(interval);
+                    handleSubmitClassic(true);
+                }
+            } else {
+                setSeconds(elapsed);
+            }
+        }, 1000);
+        return () => clearInterval(interval);
+    }, [phase, startedAt, activeDrill, effectiveCountdownMinutes, handleSubmitClassic]);
+
+    const activeSubject =
+        registeredSubjects.find((s) => s.id === selectedSubjectId) || preselectedSubject;
+
+    const handleSubtopicChange = (nextSub) => {
+        setSelectedSubtopic(nextSub);
     };
 
-    const handleSubmitDrill = async (autoSubmitted = false) => {
-        if (!drillId || submitting) return;
-        setSubmitting(true);
+    const handleFilesChange = async (fileList) => {
+        const incoming = Array.from(fileList || []);
+        if (!incoming.length) return;
+
+        const deduped = [...files];
+        for (const file of incoming) {
+            const exists = deduped.some(
+                (existing) => existing.name === file.name && existing.size === file.size
+            );
+            if (!exists) deduped.push(file);
+        }
+        const nextFiles = deduped.slice(0, 5);
+        const nextNames = nextFiles.map((f) => f.name);
+
+        setFiles(nextFiles);
+        setSavedFileNames(nextNames);
+        setError('');
+        setLoadingSubtopics(true);
+
+        let nextSubtopics = [...subtopics];
+        let nextSelectedSubtopic = selectedSubtopic;
+
         try {
-            const answers = questions.map((q) => ({
-                questionId: q.id,
-                answer: userAnswers[q.id] || ''
-            }));
-            const timeSpentSeconds = Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000));
+            const res = await detectSubtopics(nextFiles, activeSubject?.name);
+            const detected = Array.isArray(res?.subtopics) ? res.subtopics : [];
+            nextSubtopics = Array.from(new Set([...detected, ...nextSubtopics]));
+            setSubtopics(nextSubtopics);
+            if (detected.length > 0 && !nextSelectedSubtopic) {
+                nextSelectedSubtopic = detected[0];
+                setSelectedSubtopic(nextSelectedSubtopic);
+            }
+        } catch {
+            // Keep existing subtopics if detection fails
+        } finally {
+            setLoadingSubtopics(false);
+        }
+    };
 
-            const data = await submitDrill(drillId, { answers, timeSpentSeconds, autoSubmitted });
+    const removeFile = (idx) => {
+        const nextFiles = files.filter((_, i) => i !== idx);
+        const nextNames = nextFiles.map((f) => f.name);
+        setFiles(nextFiles);
+        setSavedFileNames(nextNames);
+    };
 
-            const subjectName = selectedSubject?.name || '';
-            const fileName = attachedFiles.map((f) => f.name).join(' + ') || 'Study_Material.pdf';
-            const mapped = mapDrillResult(data.result, {
-                topic: subjectName,
-                subtopic: subtopic.trim() || 'Full Material Overview',
-                fileName,
-                format,
+    const removeSavedName = (idx) => {
+        const nextNames = savedFileNames.filter((_, i) => i !== idx);
+        setSavedFileNames(nextNames);
+    };
+
+    const redoDrillId = replayDrillFile?.id ?? replayDrillFile?.drillId ?? null;
+    const isReadyToStart = Boolean(
+        selectedSubjectId && (files.length > 0 || (redoDrillId && savedFileNames.length > 0))
+    );
+
+    const handleStartDrill = async (e, mode = submitMode) => {
+        e?.preventDefault?.();
+        if (!isReadyToStart || isGuest) return;
+        setError('');
+        setPhase('loading');
+
+        const launchAsBoss = mode === 'boss';
+        const userTimerChoice = Boolean(timerOn);
+        const sessionTimerOn = launchAsBoss ? true : userTimerChoice;
+        const names = files.length > 0 ? files.map((f) => f.name) : savedFileNames;
+
+        try {
+            const apiFormat = format === 'Fill-in-the-Blank' ? 'FILL_BLANK' : 'MCQ';
+            const subtopicValue = selectedSubtopic || 'Full Material Overview';
+
+            const data = await createDrill({
+                subjectId: selectedSubjectId,
+                subtopic: subtopicValue,
+                format: apiFormat,
+                timerOn: sessionTimerOn,
+                files,
+                redoDrillId,
+                keptPreviousFiles: files.length === 0 ? savedFileNames : []
             });
 
-            setLastResult(mapped);
-            setReview(data.review || []);
-            setFormError('');
-            setPhase('result');
-            if (onCompleteDrill) onCompleteDrill({ result: data.result });
+            const resolvedDrillId = data?.drillId || data?.id;
+
+            onSaveSubjectMaterials?.(selectedSubjectId, {
+                drillId: resolvedDrillId,
+                files,
+                savedFileNames: names,
+                subtopics,
+                selectedSubtopic,
+                format,
+                timerOn: userTimerChoice
+            });
+
+            const sessionPayload = {
+                drillId: resolvedDrillId,
+                subjectId: selectedSubjectId,
+                subjectName: activeSubject?.name || 'Subject',
+                subtopic: subtopicValue,
+                fileName: names.join(', '),
+                fileNames: names,
+                format: apiFormat,
+                timerOn: sessionTimerOn,
+                countdownMinutes: effectiveCountdownMinutes,
+                passTarget,
+                questions: Array.isArray(data?.questions) ? data.questions : [],
+                startedAt: Date.now()
+            };
+
+            onClearReplay?.();
+
+            if (launchAsBoss) {
+                setPhase('setup');
+                onLaunchBossFight?.(sessionPayload);
+                return;
+            }
+
+            setActiveDrill(sessionPayload);
+            setAnswers({});
+            setCurrentQIndex(0);
+            setShowReview(false);
+            setStartedAt(Date.now());
+            setSeconds(sessionTimerOn ? effectiveCountdownMinutes * 60 : 0);
+            setPhase('quiz');
         } catch (err) {
-            setPhase('result');
-            setFormError(err?.detail || 'Could not submit the drill. Please try again.');
-        } finally {
-            setSubmitting(false);
+            setError(extractApiErrorMessage(err));
+            setPhase('setup');
         }
     };
 
-    const handleRetry = async () => {
-        await generateDrill();
+    const formatTime = (secs) => {
+        const safe = Math.max(0, secs);
+        return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
     };
 
-    const handleNextDrill = () => {
-        setSubtopic('');
-        setAttachedFiles([]);
-        setSuggestions([]);
-        setLastResult(null);
-        setReview([]);
-        setIsRedoMode(false);
-        setRedoDrillId(null);
-        setPhase('setup');
-    };
-
-    // GATEKEEPER (SYSTEM INFO)
-    if (phase === 'setup' && registeredSubjects.length === 0) {
-        return (
-            <div className="game-fit items-center justify-center text-[#FAF6EE]">
-                <div className="rounded-2xl bg-[#10244D]/90 border border-[#D8B878]/35 p-8 max-w-md text-center space-y-4 shadow-xl">
-                    <div className="w-14 h-14 rounded-2xl bg-[#09152E] border border-[#D8B878]/40 text-[#D8B878] flex items-center justify-center mx-auto">
-                        <FolderPlus className="w-7 h-7" />
-                    </div>
-                    <h2 className="text-xl font-black text-[#FAF6EE]">No Subject Folders</h2>
-                    <p className="text-xs text-[#A9B8D6]">
-                        Create a subject folder first so your drills have a home.
-                    </p>
-                    <button
-                        type="button"
-                        onClick={() => onNavigate('registration')}
-                        className="w-full py-3 rounded-xl bg-gradient-to-b from-[#E5C98F] to-[#D8B878] text-[#09152E] text-xs font-black transition hover:brightness-105"
-                    >
-                        Create Subject Folder
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    // -----------------------------------------------------------------
-    // PHASE 1: SETUP (SUBTOPIC AFTER MATERIAL UPLOAD)
-    // -----------------------------------------------------------------
-    if (phase === 'setup') {
-        const slots = Array.from({ length: MAX_FILES }, (_, idx) => attachedFiles[idx] || null);
-
-        return (
-            <div className="game-fit w-full h-full text-[#FAF6EE] flex flex-col gap-2 overflow-hidden">
-                <div className="shrink-0">
-                    <h1 className="text-xl sm:text-2xl font-black text-[#FAF6EE] tracking-tight flex items-center gap-2 leading-tight">
-                        <Swords className="w-5 h-5 text-[#FAF6EE] shrink-0" />
-                        <span>{isRedoMode ? 'Redo Match Setup' : 'Match Setup'}</span>
-                    </h1>
-                    <p className="text-[11px] text-[#A9B8D6] leading-snug">
-                        {isRedoMode
-                            ? 'Subject and subtopic are locked for this redo. You can edit format, timer, and study notes.'
-                            : 'Configure rules and attach study notes'}
-                    </p>
-                </div>
-
-                <form
-                    onSubmit={handleStartDrill}
-                    noValidate
-                    className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden"
-                >
-                    {formError && (
-                        <div className="px-3 py-1.5 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-2 shrink-0">
-                            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                            <span className="truncate">{formError}</span>
-                        </div>
-                    )}
-
-                    <div className="flex-1 min-h-0 rounded-2xl bg-[#0D1F44]/75 border border-[#D8B878]/35 p-2.5 shadow-xl overflow-hidden flex flex-col">
-                        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3 overflow-hidden">
-                            {/* CARD 1: Choose your arena */}
-                            <div className="rounded-xl bg-[#10244D]/90 border border-[#D8B878]/30 p-3.5 flex flex-col justify-between gap-2 min-h-0 overflow-hidden">
-                                <div className="flex items-center gap-2 shrink-0">
-                                    <span className="w-5 h-5 rounded-full bg-[#D8B878] text-[#09152E] text-[11px] font-black flex items-center justify-center shrink-0">
-                                        1
-                                    </span>
-                                    <h2 className="text-sm sm:text-base font-black text-[#FAF6EE] leading-tight">
-                                        Choose your arena
-                                    </h2>
-                                </div>
-
-                                <div className="shrink-0">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] flex items-center gap-1.5">
-                                            <span>Subject Folder</span>
-                                            {isRedoMode && (
-                                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded">
-                                                    <Lock className="w-2.5 h-2.5" /> Locked
-                                                </span>
-                                            )}
-                                        </label>
-                                        {!isRedoMode && (
-                                            <button
-                                                type="button"
-                                                onClick={() => onNavigate('registration')}
-                                                className="text-[11px] font-bold text-[#60A5FA] hover:text-[#93C5FD] hover:underline transition"
-                                            >
-                                                + New Folder
-                                            </button>
-                                        )}
-                                    </div>
-                                    <select
-                                        value={selectedSubjectId}
-                                        disabled={isRedoMode}
-                                        onChange={(e) => {
-                                            setSelectedSubjectId(e.target.value);
-                                            if (formError) setFormError('');
-                                        }}
-                                        className={`w-full px-3 py-2 rounded-xl bg-[#0B1938] border border-[#D8B878]/40 text-xs sm:text-sm font-semibold text-[#FAF6EE] focus:outline-none focus:border-[#D8B878] ${isRedoMode ? 'opacity-60 cursor-not-allowed' : ''
-                                            }`}
-                                    >
-                                        {registeredSubjects.map((sub) => (
-                                            <option key={sub.id} value={sub.id} className="bg-[#0B1938] text-[#FAF6EE]">
-                                                {sub.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-
-                                <div className="shrink-0">
-                                    <label className="block text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] mb-1">
-                                        Question Format
-                                    </label>
-                                    <div className="grid grid-cols-2 gap-2.5">
-                                        {[
-                                            { id: 'MCQ', label: 'MCQ', sub: 'Pick the right answer' },
-                                            { id: 'Fill-in-the-Blank', label: 'Fill-in-the-Blank', sub: 'Type the missing word' }
-                                        ].map((item) => {
-                                            const active = format === item.id;
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    key={item.id}
-                                                    onClick={() => setFormat(item.id)}
-                                                    className={`py-2 px-2.5 rounded-xl border text-center transition ${active
-                                                        ? 'bg-[#2D4B94] border-[#D8B878] shadow-[0_0_14px_rgba(216,184,120,0.28)]'
-                                                        : 'bg-[#132959]/80 border-[#D8B878]/25 hover:border-[#D8B878]/55'
-                                                        }`}
-                                                >
-                                                    <div className="text-xs sm:text-sm font-black text-[#FAF6EE] leading-tight">
-                                                        {item.label}
-                                                    </div>
-                                                    <div className="text-[10px] text-[#C8D4EB] leading-tight mt-0.5">
-                                                        {item.sub}
-                                                    </div>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-
-                                <div className="shrink-0">
-                                    <label className="block text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] mb-1">
-                                        Timer Mode
-                                    </label>
-                                    <div className="grid grid-cols-2 gap-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => setTimerOn(true)}
-                                            className={`py-2 px-2.5 rounded-xl border text-center transition ${timerOn
-                                                ? 'bg-[#2D4B94] border-[#D8B878] shadow-[0_0_14px_rgba(216,184,120,0.28)]'
-                                                : 'bg-[#132959]/80 border-[#D8B878]/25 hover:border-[#D8B878]/55'
-                                                }`}
-                                        >
-                                            <div className="text-xs sm:text-sm font-black text-[#FAF6EE] leading-tight">
-                                                {countdownMinutes}m Countdown
-                                            </div>
-                                            <div className="text-[10px] text-[#C8D4EB] leading-tight mt-0.5">
-                                                Beat the clock
-                                            </div>
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => setTimerOn(false)}
-                                            className={`py-2 px-2.5 rounded-xl border text-center transition ${!timerOn
-                                                ? 'bg-[#2D4B94] border-[#D8B878] shadow-[0_0_14px_rgba(216,184,120,0.28)]'
-                                                : 'bg-[#132959]/80 border-[#D8B878]/25 hover:border-[#D8B878]/55'
-                                                }`}
-                                        >
-                                            <div className="text-xs sm:text-sm font-black text-[#FAF6EE] leading-tight">
-                                                Count Up
-                                            </div>
-                                            <div className="text-[10px] text-[#C8D4EB] leading-tight mt-0.5">
-                                                Take your time
-                                            </div>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* CARD 2: Load your notes & Subtopic Focus */}
-                            <div className="rounded-xl bg-[#10244D]/90 border border-[#D8B878]/30 p-3 flex flex-col justify-between gap-2 min-h-0 overflow-hidden">
-                                <div className="flex items-center justify-between gap-2 shrink-0">
-                                    <div className="flex items-center gap-2">
-                                        <span className="w-5 h-5 rounded-full bg-[#D8B878] text-[#09152E] text-[11px] font-black flex items-center justify-center shrink-0">
-                                            2
-                                        </span>
-                                        <h2 className="text-sm sm:text-base font-black text-[#FAF6EE] leading-tight">
-                                            Load your notes &amp; subtopic
-                                        </h2>
-                                    </div>
-                                    <span className="text-[11px] font-semibold text-[#A9B8D6]">
-                                        {attachedFiles.length} attached
-                                    </span>
-                                </div>
-
-                                <div
-                                    onClick={() => fileInputRef.current?.click()}
-                                    onDragOver={(e) => {
-                                        e.preventDefault();
-                                        setIsDragging(true);
-                                    }}
-                                    onDragLeave={() => setIsDragging(false)}
-                                    onDrop={handleDropFiles}
-                                    className={`flex-1 min-h-[104px] flex flex-col items-center justify-center border border-dashed rounded-xl px-4 py-3 cursor-pointer transition text-center ${isDragging
-                                        ? 'border-[#F5D78E] bg-[#18346E]/80'
-                                        : attachedFiles.length > 0
-                                            ? 'border-[#D8B878]/75 bg-[#0D1F44]/85 hover:border-[#D8B878]'
-                                            : 'border-[#D8B878]/50 bg-[#0D1F44]/75 hover:border-[#D8B878]'
-                                        }`}
-                                >
-                                    {attachedFiles.length > 0 ? (
-                                        <FileCheck className="w-6 h-6 text-[#D8B878] mb-1 shrink-0" />
-                                    ) : (
-                                        <Upload className="w-6 h-6 text-[#D8B878] mb-1 shrink-0" />
-                                    )}
-
-                                    <span className="text-xs sm:text-sm font-black text-[#FAF6EE] leading-tight">
-                                        {attachedFiles.length > 0
-                                            ? 'Drop or click to add more notes'
-                                            : 'Drop or click to upload notes'}
-                                    </span>
-
-                                    <span className="text-[10px] text-[#A9B8D6] mt-0.5">
-                                        PDF, PPTX, TXT · max 10 MB each · 5 files
-                                    </span>
-
-                                    <div className="mt-2 inline-flex items-center gap-2 text-[10px] text-[#C8D4EB]">
-                                        <span className="px-2.5 py-0.5 rounded bg-[#E5E7EB] text-[#111827] font-semibold shadow-sm">
-                                            Choose Files
-                                        </span>
-                                        <span>
-                                            {attachedFiles.length === 0
-                                                ? 'No file chosen'
-                                                : `${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''} chosen`}
-                                        </span>
-                                    </div>
-
-                                    <input
-                                        ref={fileInputRef}
-                                        type="file"
-                                        multiple
-                                        accept=".pdf,.pptx,.txt"
-                                        onChange={handleAddFiles}
-                                        className="hidden"
-                                    />
-                                </div>
-
-                                <div className="grid grid-cols-5 gap-1.5 shrink-0">
-                                    {slots.map((item, idx) =>
-                                        item ? (
-                                            <div
-                                                key={item.id}
-                                                title={item.name}
-                                                className="relative group rounded-lg bg-[#09152E] border border-[#D8B878]/60 px-2 py-1 flex items-center justify-between gap-1 min-w-0"
-                                            >
-                                                <span className="text-[10px] font-bold text-[#FAF6EE] truncate">
-                                                    {item.name}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        handleRemoveFile(item.id);
-                                                    }}
-                                                    aria-label={`Remove ${item.name}`}
-                                                    className="text-rose-400 hover:text-rose-300 shrink-0"
-                                                >
-                                                    <X className="w-3 h-3" />
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <button
-                                                key={`slot-${idx}`}
-                                                type="button"
-                                                onClick={() => fileInputRef.current?.click()}
-                                                className="rounded-lg bg-[#0B1938]/55 border border-dashed border-[#A9B8D6]/30 hover:border-[#D8B878]/50 py-1 px-1 text-center text-[10px] font-semibold text-[#8FA2C7] transition"
-                                            >
-                                                Slot {idx + 1}
-                                            </button>
-                                        )
-                                    )}
-                                </div>
-
-                                {/* Subtopic Focus right after material upload */}
-                                <div className="shrink-0 flex flex-col gap-1">
-                                    <label className="text-[11px] sm:text-xs font-extrabold text-[#FAF6EE] flex items-center gap-1.5">
-                                        <span>
-                                            Subtopic Focus{' '}
-                                            {!isRedoMode && (
-                                                <span className="font-normal text-[#A9B8D6]">(Optional)</span>
-                                            )}
-                                        </span>
-                                        {isRedoMode && (
-                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-1.5 py-0.5 rounded">
-                                                <Lock className="w-2.5 h-2.5" /> Locked
-                                            </span>
-                                        )}
-                                    </label>
-
-                                    {!isRedoMode && detecting && (
-                                        <div className="text-[10px] text-[#D8B878]">
-                                            Detecting subtopics from notes…
-                                        </div>
-                                    )}
-
-                                    {!isRedoMode && suggestions.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto game-scroll p-1.5 rounded-xl bg-[#09152E]/85 border border-[#D8B878]/25">
-                                            {suggestions.map((name) => (
-                                                <button
-                                                    key={name}
-                                                    type="button"
-                                                    onClick={() => setSubtopic(name)}
-                                                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border leading-snug text-left transition ${subtopic === name
-                                                        ? 'bg-[#2C4B94] text-[#FAF6EE] border-[#D8B878] shadow-sm'
-                                                        : 'bg-[#0E2046] text-[#DCE6F8] border-[#D8B878]/30 hover:border-[#D8B878]/70 hover:bg-[#142C5E]'
-                                                        }`}
-                                                >
-                                                    {name}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    <input
-                                        type="text"
-                                        value={subtopic}
-                                        disabled={isRedoMode}
-                                        readOnly={isRedoMode}
-                                        onChange={(e) => setSubtopic(e.target.value)}
-                                        placeholder={
-                                            attachedFiles.length > 0
-                                                ? 'e.g. Subnet Masking, 3NF Normalization'
-                                                : 'Upload notes first to detect subtopics, or type one...'
-                                        }
-                                        className={`w-full px-3 py-1.5 rounded-xl bg-[#0B1938] border border-[#D8B878]/40 text-xs sm:text-sm text-[#FAF6EE] placeholder:text-[#7F92B8] focus:outline-none focus:border-[#D8B878] ${isRedoMode ? 'opacity-60 cursor-not-allowed' : ''
-                                            }`}
-                                    />
-                                </div>
-
-                                <p className="text-[10px] font-bold text-[#F5B041] leading-tight shrink-0">
-                                    Do not upload private or personal documents.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="rounded-xl bg-[#10244D]/90 border border-[#D8B878]/35 px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg shrink-0">
-                        <span className="text-[11px] sm:text-xs font-semibold text-[#A9B8D6] truncate">
-                            {isGuest
-                                ? 'Sign up to practise'
-                                : isReadyToStart
-                                    ? 'Ready to enter arena'
-                                    : 'Attach at least 1 file to start'}
-                        </span>
-
-                        <div className="flex items-center justify-end gap-2 shrink-0">
-                            <button
-                                type="button"
-                                onClick={() => onNavigate('dashboard')}
-                                className="px-4 py-2 rounded-xl bg-[#09152E] hover:bg-[#132959] border border-[#D8B878]/35 text-[#FAF6EE] text-xs font-bold transition"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="submit"
-                                disabled={!isReadyToStart || isGuest}
-                                className={`px-5 py-2 rounded-xl text-xs font-black transition ${isReadyToStart && !isGuest
-                                    ? 'bg-gradient-to-b from-[#E5C98F] to-[#D8B878] text-[#09152E] shadow hover:brightness-105 cursor-pointer'
-                                    : 'bg-[#1D2D50] border border-dashed border-[#A9B8D6]/45 text-[#FAF6EE]/80 opacity-75 cursor-not-allowed'
-                                    }`}
-                            >
-                                Start Ranked Drill
-                            </button>
-                        </div>
-                    </div>
-                </form>
-            </div>
-        );
-    }
-
-    // -----------------------------------------------------------------
-    // PHASE 1.5: MATCH LOADING (REAL REQUEST)
-    // -----------------------------------------------------------------
     if (phase === 'loading') {
-        const displaySubtopic = subtopic.trim() || 'Full Material Overview';
-
         return (
-            <div className="game-fit items-center justify-center text-white">
-                <div className="w-full max-w-2xl game-card-sys rounded-3xl p-6 md:p-8 shadow-2xl space-y-6">
-                    <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-blue-300 bg-blue-500/15 border border-blue-500/30 px-3 py-1 rounded-full">
-                            <Swords className="w-3.5 h-3.5" />
-                            Match Loading
-                        </span>
-                        <span className="font-mono text-xs font-bold text-emerald-400 animate-pulse">
-                            Generating…
-                        </span>
+            <div className="game-fit w-full h-full flex items-center justify-center p-6">
+                <div className="rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/40 px-8 py-7 text-center space-y-2 shadow-2xl">
+                    <Sparkles className="w-8 h-8 mx-auto text-[#F5D78E] animate-pulse" />
+                    <div className="text-sm font-black text-[#FAF6EE]">
+                        {isBossMode ? 'Summoning the Volcanic Dragon…' : 'Preparing your Classic Match…'}
                     </div>
-
-                    <div className="grid grid-cols-3 items-center gap-4">
-                        <div className="flex flex-col items-center text-center space-y-1">
-                            <div className="animate-pulse">
-                                <RankCrest tierName={rankInfo.currentTier.name} size="lg" />
-                            </div>
-                            <div className="text-sm font-black text-white">{rankInfo.currentTier.name}</div>
-                            <div className="text-[11px] text-amber-400 font-bold">
-                                {rankInfo.totalStars} Stars
-                            </div>
-                        </div>
-
-                        <div className="flex flex-col items-center">
-                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-black text-lg">
-                                VS
-                            </div>
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-2">
-                                AI Arena
-                            </span>
-                        </div>
-
-                        <div className="bg-slate-900/80 border border-slate-700 rounded-2xl p-3.5 text-center space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-blue-400 block truncate">
-                                {selectedSubject?.name || ''}
-                            </span>
-                            <div className="text-sm font-black text-white line-clamp-2">{displaySubtopic}</div>
-                            <div className="flex items-center justify-center gap-1.5 pt-1 flex-wrap">
-                                <span className="text-[10px] font-bold bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md border border-slate-700">
-                                    {format}
-                                </span>
-                                <span className="text-[10px] font-bold bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md border border-slate-700">
-                                    {timerOn ? `${String(countdownMinutes).padStart(2, '0')}:00` : 'Count Up'}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-700/60 flex items-center justify-center gap-2 text-xs text-slate-400 text-center">
-                        <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
-                        <span>Generating your questions…</span>
-                    </div>
+                    <div className="text-xs text-[#A9B8D6]">Generating AI questions from your notes</div>
                 </div>
             </div>
         );
     }
 
-    // -----------------------------------------------------------------
-    // PHASE 2: PLAYING
-    // -----------------------------------------------------------------
-    if (phase === 'playing') {
-        const currentQ = questions[currentIdx];
-        const displaySubtopic = subtopic.trim() || 'Full Material Overview';
-        const isLowTime = timerOn && seconds <= 30;
-        const selectedLetter = currentQ ? (userAnswers[currentQ.id] || '') : '';
-        const selectedIndex = 'ABCD'.indexOf(selectedLetter);
+    if (phase === 'quiz' && activeDrill) {
+        const questions = activeDrill.questions || [];
+        const safeIndex = Math.min(currentQIndex, Math.max(0, questions.length - 1));
+        const q = questions[safeIndex];
+        const isLastQuestion = safeIndex >= questions.length - 1;
 
         return (
-            <div className="game-fit text-slate-800 max-w-4xl w-full mx-auto">
-                <div className="game-card-sys px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shrink-0">
-                    <div className="min-w-0">
-                        <span className="text-[10px] font-bold uppercase text-blue-600 inline-flex items-center gap-1">
-                            <Folder className="w-3 h-3" /> {selectedSubject?.name || ''}
-                        </span>
-                        <h2 className="text-sm font-black text-slate-900 truncate">{displaySubtopic}</h2>
-                    </div>
-
-                    <div className="flex items-center gap-3 shrink-0">
-                        <div
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold border ${isLowTime
-                                ? 'bg-rose-50 border-rose-200 text-rose-600 animate-pulse'
-                                : 'bg-slate-100 border-slate-200 text-slate-800'
-                                }`}
-                        >
-                            <Clock className={`w-3.5 h-3.5 ${isLowTime ? 'text-rose-600' : 'text-blue-600'}`} />
-                            <span>{formatTime(seconds)}</span>
+            <div className="w-full max-w-4xl mx-auto p-4 space-y-4 max-h-[calc(100vh-5rem)] overflow-y-auto">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/35 px-4 py-3">
+                    <div>
+                        <div className="text-xs font-black text-[#D8B878] uppercase tracking-wider">
+                            Classic Match • {activeDrill.subjectName}
                         </div>
-
-                        <button
-                            type="button"
-                            onClick={() => setPhase('setup')}
-                            className="text-xs font-bold text-rose-600 hover:underline flex items-center gap-1"
-                        >
-                            <LogOut className="w-3.5 h-3.5" /> Quit
-                        </button>
+                        <div className="text-[11px] text-[#A9B8D6]">
+                            {activeDrill.subtopic} • Question {safeIndex + 1} of {questions.length}
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#09152E] border border-[#D8B878]/30 font-mono text-xs font-bold text-[#FAF6EE]">
+                        <Clock className="w-3.5 h-3.5 text-[#D8B878]" />
+                        {formatTime(seconds)}
                     </div>
                 </div>
 
-                <div className="flex-1 min-h-0 game-card-user p-5 rounded-2xl flex flex-col gap-4">
-                    <div className="flex items-center justify-between gap-3 text-xs font-bold text-slate-400 shrink-0">
-                        <span className="font-mono">
-                            Question {currentIdx + 1} / {questions.length}
-                        </span>
-                        <div className="flex items-center gap-1 flex-wrap justify-end">
-                            {questions.map((q, i) => (
-                                <span
-                                    key={q.id}
-                                    className={`h-1.5 w-5 sm:w-6 rounded-full transition ${i === currentIdx
-                                        ? 'bg-[#D8B878]'
-                                        : userAnswers[q.id]
-                                            ? 'bg-emerald-500'
-                                            : 'bg-slate-300/40'
-                                        }`}
-                                />
-                            ))}
+                {q && (
+                    <div className="rounded-2xl bg-[#0D1F44]/85 border border-white/10 p-5 space-y-3">
+                        <div className="text-sm sm:text-base font-bold text-[#FAF6EE] leading-relaxed">
+                            Q{safeIndex + 1}. {q.question}
                         </div>
-                    </div>
-
-                    <div className="game-scroll flex-1 space-y-5 pr-1">
-                        <h3 className="text-base md:text-lg font-bold text-slate-900 leading-relaxed">
-                            {currentQ.question}
-                        </h3>
-
-                        {format === 'MCQ' ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                {currentQ.options.map((opt, idx) => {
-                                    const selected = selectedIndex === idx;
+                        {activeDrill.format === 'MCQ' && Array.isArray(q.options) ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {q.options.map((opt, oIdx) => {
+                                    const letter = String.fromCharCode(65 + oIdx);
+                                    const picked = answers[q.id] === letter;
                                     return (
                                         <button
+                                            key={oIdx}
                                             type="button"
-                                            key={opt}
-                                            onClick={() =>
-                                                setUserAnswers({
-                                                    ...userAnswers,
-                                                    [currentQ.id]: String.fromCharCode(65 + idx)
-                                                })
-                                            }
-                                            className={`w-full text-left p-4 rounded-xl border text-xs sm:text-sm font-semibold transition ${selected
-                                                ? 'bg-blue-50 border-[#D8B878] text-white'
-                                                : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                            onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: letter }))}
+                                            className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm font-semibold transition ${picked
+                                                ? 'bg-[#D8B878]/20 border-[#F5D78E] text-[#FAF6EE]'
+                                                : 'bg-[#09152E]/80 border-white/15 text-[#DCE6F8] hover:border-[#D8B878]/50'
                                                 }`}
                                         >
-                                            {opt}
+                                            <span className="w-5 h-5 rounded bg-[#09152E] border border-[#D8B878]/50 flex items-center justify-center text-[10px] font-black text-[#F5D78E] shrink-0">
+                                                {letter}
+                                            </span>
+                                            <span>{opt}</span>
                                         </button>
                                     );
                                 })}
@@ -896,42 +483,52 @@ export default function QuestionGenerator({
                         ) : (
                             <input
                                 type="text"
-                                value={userAnswers[currentQ.id] || ''}
-                                onChange={(e) =>
-                                    setUserAnswers({ ...userAnswers, [currentQ.id]: e.target.value })
-                                }
-                                placeholder="Type your answer..."
-                                className="w-full px-4 py-3 rounded-xl border text-sm focus:outline-none"
+                                value={answers[q.id] || ''}
+                                onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                                placeholder="Type your answer…"
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-[#09152E] border border-[#D8B878]/40 text-sm text-[#FAF6EE]"
                             />
                         )}
                     </div>
+                )}
 
-                    <div className="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setCurrentQIndex(0);
+                            setPhase('setup');
+                        }}
+                        className="px-4 py-2 rounded-xl bg-[#09152E] border border-white/20 text-xs font-bold text-[#FAF6EE]"
+                    >
+                        Cancel
+                    </button>
+
+                    <div className="flex items-center gap-2">
                         <button
                             type="button"
-                            disabled={currentIdx === 0}
-                            onClick={() => setCurrentIdx((i) => i - 1)}
-                            className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 disabled:opacity-40"
+                            disabled={safeIndex === 0}
+                            onClick={() => setCurrentQIndex((i) => Math.max(0, i - 1))}
+                            className="px-4 py-2 rounded-xl bg-[#09152E] border border-[#D8B878]/35 text-xs font-bold text-[#FAF6EE] disabled:opacity-40"
                         >
                             Previous
                         </button>
 
-                        {currentIdx < questions.length - 1 ? (
+                        {!isLastQuestion ? (
                             <button
                                 type="button"
-                                onClick={() => setCurrentIdx((i) => i + 1)}
-                                className="px-6 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                                onClick={() => setCurrentQIndex((i) => Math.min(questions.length - 1, i + 1))}
+                                className="px-5 py-2 rounded-xl bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-xs font-black"
                             >
-                                Next
+                                Next Question
                             </button>
                         ) : (
                             <button
                                 type="button"
-                                disabled={submitting}
-                                onClick={() => handleSubmitDrill(false)}
-                                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40"
+                                onClick={() => handleSubmitClassic(false)}
+                                className="px-5 py-2 rounded-xl bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-xs font-black"
                             >
-                                {submitting ? 'Submitting…' : 'Submit Drill'}
+                                Submit Answers
                             </button>
                         )}
                     </div>
@@ -940,206 +537,414 @@ export default function QuestionGenerator({
         );
     }
 
-    // -----------------------------------------------------------------
-    // PHASE 3 & 4: RESULT & REVIEW
-    // -----------------------------------------------------------------
-    const passed = lastResult ? lastResult.score >= passTarget : true;
-    const isReviewing = phase === 'review';
-    const finalStarDelta = lastResult ? lastResult.starDelta ?? lastResult.starsEarned : 0;
-
-    return (
-        <div
-            className={`game-fit text-slate-800 w-full mx-auto ${isReviewing ? 'max-w-7xl' : 'max-w-3xl justify-center'
-                }`}
-        >
-            {formError && lastResult && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-between gap-2 shrink-0 mb-2">
-                    <span className="flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        {formError}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => handleSubmitDrill(false)}
-                        className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
-                    >
-                        Try Again
-                    </button>
-                </div>
-            )}
-
-            <div
-                className={`grid gap-3 min-h-0 ${isReviewing ? 'flex-1 grid-cols-1 lg:grid-cols-12' : 'grid-cols-1'
-                    }`}
-            >
-                {lastResult && (
-                    <div
-                        className={`${isReviewing ? 'lg:col-span-5' : ''} ${passed ? 'game-card-sys' : 'game-card-alert'
-                            } rounded-2xl p-5 flex flex-col justify-between gap-4 min-h-0`}
-                    >
-                        <div className="space-y-3.5">
-                            <div className="flex items-center gap-4">
-                                <RankCrest tierName={rankInfo.currentTier.name} size="lg" />
-                                <div className="min-w-0 flex-1">
-                                    <span
-                                        className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${passed
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : 'bg-rose-50 text-rose-700 border-rose-200'
-                                            }`}
-                                    >
-                                        <Folder className="w-3 h-3" /> {lastResult.topic}{' '}
-                                        {!passed && '• Weak Topic'}
-                                    </span>
-                                    <h1 className="text-lg md:text-xl font-black text-slate-900 mt-1 truncate">
-                                        {lastResult.subtopic}
-                                    </h1>
-                                    <p className="text-xs text-slate-500 truncate">{lastResult.fileName}</p>
-                                </div>
+    if (phase === 'result' && lastResult) {
+        const passed = lastResult.score >= passTarget;
+        return (
+            <div className="w-full max-w-3xl mx-auto p-4">
+                <div className="rounded-3xl bg-[#09152E]/95 border border-[#D8B878]/50 p-6 space-y-5 shadow-2xl">
+                    <div className="flex flex-wrap items-center gap-4">
+                        {rankInfo?.currentTier && <RankCrest tierName={rankInfo.currentTier.name} size="md" />}
+                        <div className="flex-1 min-w-[160px]">
+                            <div className="flex items-center gap-2">
+                                <Trophy className={`w-5 h-5 ${passed ? 'text-[#D8B878]' : 'text-slate-400'}`} />
+                                <h2 className="text-xl font-black text-[#FAF6EE]">
+                                    {passed ? 'VICTORY!' : 'MATCH COMPLETE'}
+                                </h2>
                             </div>
-
-                            <div className="flex flex-col items-center justify-center gap-1.5 py-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                                <div className="flex items-center gap-2">
-                                    {[1, 2, 3].map((star) => (
-                                        <Star
-                                            key={star}
-                                            className={`w-9 h-9 ${star <= lastResult.starsEarned
-                                                ? 'text-amber-400 fill-amber-400'
-                                                : 'text-slate-300'
-                                                }`}
-                                        />
-                                    ))}
-                                </div>
-                                {lastResult.streakEvent && (
-                                    <div
-                                        className={`inline-flex items-center gap-1.5 text-[11px] font-black px-2.5 py-0.5 rounded-full ${finalStarDelta < 0
-                                            ? 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
-                                            : 'bg-amber-500/20 text-[#F5D78E] border border-[#D8B878]/50'
-                                            }`}
-                                    >
-                                        <Flame className="w-3.5 h-3.5" />
-                                        <span>{lastResult.streakEvent}</span>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div
-                                className={`grid gap-2.5 text-center ${isReviewing ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
-                                    }`}
-                            >
-                                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                                    <span className="text-[10px] uppercase font-bold text-slate-400">Correct</span>
-                                    <div className="text-lg font-black font-mono text-slate-900">
-                                        {lastResult.correct}/{lastResult.total}
-                                    </div>
-                                </div>
-                                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                                    <span className="text-[10px] uppercase font-bold text-slate-400">Score</span>
-                                    <div
-                                        className={`text-lg font-black font-mono ${passed ? 'text-blue-600' : 'text-rose-600'
-                                            }`}
-                                    >
-                                        {lastResult.score}%
-                                    </div>
-                                </div>
-                                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                                    <span className="text-[10px] uppercase font-bold text-slate-400">Time</span>
-                                    <div className="text-lg font-black font-mono text-slate-900">
-                                        {lastResult.timeSpent}
-                                    </div>
-                                </div>
-                                <div className="p-2.5 bg-amber-50/70 rounded-xl border border-amber-200">
-                                    <span className="text-[10px] uppercase font-bold text-amber-700">Stars</span>
-                                    <div
-                                        className={`text-lg font-black font-mono ${finalStarDelta < 0 ? 'text-rose-600' : 'text-amber-600'
-                                            }`}
-                                    >
-                                        {finalStarDelta > 0 ? `+${finalStarDelta}` : finalStarDelta}
-                                    </div>
-                                </div>
-                            </div>
+                            <p className="text-xs text-[#A9B8D6]">
+                                {lastResult.topic} • {lastResult.subtopic}
+                            </p>
                         </div>
-
-                        <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100">
-                            <button
-                                type="button"
-                                onClick={() => setPhase(isReviewing ? 'result' : 'review')}
-                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition"
-                            >
-                                <Eye className="w-4 h-4 text-blue-600" />
-                                {isReviewing ? 'Hide Review' : 'Review Answers'}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleRetry}
-                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition"
-                            >
-                                <RotateCcw className="w-4 h-4" /> Retry
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleNextDrill}
-                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
-                            >
-                                <FastForward className="w-4 h-4" /> Next Drill
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => onNavigate('records')}
-                                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-bold transition"
-                            >
-                                <Folder className="w-4 h-4" /> Records
-                            </button>
-                        </div>
-                    </div>
-                )}
-
-                {isReviewing && lastResult && (
-                    <div className="lg:col-span-7 min-h-0 game-card-user rounded-2xl p-5 flex flex-col gap-3">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 shrink-0">
-                            <h3 className="text-xs font-black uppercase tracking-wider text-[#D8B878]">
-                                Your Answer Breakdown
-                            </h3>
-                            <span className="text-xs font-mono font-bold text-slate-400">
-                                {lastResult.correct}/{lastResult.total} Correct
-                            </span>
-                        </div>
-
-                        <div className="game-scroll flex-1 space-y-3 pr-1">
-                            {review.map((item, idx) => (
-                                <div
-                                    key={item.questionId}
-                                    className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs sm:text-sm"
-                                >
-                                    <div className="flex items-start justify-between gap-3">
-                                        <span className="font-bold text-slate-900 leading-snug">
-                                            Q{idx + 1}. {item.question}
-                                        </span>
-                                        {item.isCorrect ? (
-                                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                                        ) : (
-                                            <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
-                                        )}
-                                    </div>
-                                    <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
-                                        <span>
-                                            Yours:{' '}
-                                            <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-600'}>
-                                                {item.userAnswer || 'Blank'}
-                                            </strong>
-                                        </span>
-                                        <span>
-                                            Correct: <strong className="text-blue-700">{item.correctAnswer}</strong>
-                                        </span>
-                                    </div>
-                                    <div className="text-xs text-slate-500 pt-1 border-t border-slate-200/60">
-                                        {item.explanation}
-                                    </div>
-                                </div>
+                        <div className="flex items-center gap-1">
+                            {[1, 2, 3].map((s) => (
+                                <Star
+                                    key={s}
+                                    className={`w-6 h-6 ${s <= lastResult.starsEarned ? 'text-amber-400 fill-amber-400' : 'text-slate-600'}`}
+                                />
                             ))}
                         </div>
                     </div>
-                )}
+
+                    <div className="grid grid-cols-4 gap-2 text-center">
+                        <div className="p-2.5 rounded-xl bg-[#0D1F44] border border-[#D8B878]/25">
+                            <div className="text-[10px] text-[#A9B8D6] uppercase font-bold">Correct</div>
+                            <div className="text-base font-black font-mono text-[#FAF6EE]">{lastResult.correct}/{lastResult.total}</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[#0D1F44] border border-[#D8B878]/25">
+                            <div className="text-[10px] text-[#A9B8D6] uppercase font-bold">Score</div>
+                            <div className={`text-base font-black font-mono ${passed ? 'text-emerald-400' : 'text-rose-400'}`}>{lastResult.score}%</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[#0D1F44] border border-[#D8B878]/25">
+                            <div className="text-[10px] text-[#A9B8D6] uppercase font-bold">Time</div>
+                            <div className="text-base font-black font-mono text-[#FAF6EE]">{lastResult.timeSpent}</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-amber-500/15 border border-[#D8B878]/45">
+                            <div className="text-[10px] text-[#F5D78E] uppercase font-bold">Stars</div>
+                            <div className="text-base font-black font-mono text-amber-300">
+                                {(lastResult.starDelta ?? lastResult.starsEarned) > 0
+                                    ? `+${lastResult.starDelta ?? lastResult.starsEarned}`
+                                    : lastResult.starDelta ?? lastResult.starsEarned}
+                            </div>
+                        </div>
+                    </div>
+
+                    {showReview && review.length > 0 && (
+                        <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                            {review.map((item, i) => (
+                                <div key={item.questionId || i} className="p-3 rounded-xl bg-[#0D1F44] border border-white/10 text-xs space-y-1">
+                                    <div className="flex justify-between gap-2 font-bold text-[#FAF6EE]">
+                                        <span>Q{i + 1}. {item.question}</span>
+                                        {item.isCorrect ? (
+                                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                                        ) : (
+                                            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                                        )}
+                                    </div>
+                                    <div className="text-[#A9B8D6]">
+                                        Yours: <strong className={item.isCorrect ? 'text-emerald-300' : 'text-rose-300'}>{item.userAnswer || 'Blank'}</strong>
+                                        {' • '}Correct: <strong className="text-[#F5D78E]">{item.correctAnswer}</strong>
+                                    </div>
+                                    {item.explanation && <div className="text-[#A9B8D6]/90">{item.explanation}</div>}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    <div className="flex flex-wrap justify-center gap-2 pt-2 border-t border-[#D8B878]/20">
+                        <button
+                            type="button"
+                            onClick={() => setShowReview((v) => !v)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0D1F44] border border-[#D8B878]/35 text-xs font-bold text-[#FAF6EE]"
+                        >
+                            <Eye className="w-4 h-4 text-[#D8B878]" />
+                            {showReview ? 'Hide Review' : 'Review Answers'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setPhase('setup')}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0D1F44] border border-[#D8B878]/35 text-xs font-bold text-[#FAF6EE]"
+                        >
+                            <RotateCcw className="w-4 h-4 text-[#D8B878]" />
+                            Redo Setup
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onNavigate?.('mode-select')}
+                            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-xs font-black"
+                        >
+                            New Match
+                        </button>
+                    </div>
+                </div>
             </div>
-        </div>
+        );
+    }
+
+    return (
+        <form
+            onSubmit={(e) => handleStartDrill(e, submitMode)}
+            className="w-full max-w-[1160px] mx-auto px-4 py-3 flex flex-col gap-4"
+        >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {isBossMode ? (
+                            <Flame className="w-5 h-5 text-amber-400" />
+                        ) : (
+                            <Swords className="w-5 h-5 text-[#F5D78E]" />
+                        )}
+                        <h1 className="text-xl sm:text-2xl font-black text-[#FAF6EE] tracking-wide">
+                            Match Setup
+                        </h1>
+                        <span
+                            className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-sm ${isBossMode
+                                ? 'bg-[#D96B43] text-[#FAF6EE]'
+                                : 'bg-[#F5D78E] text-[#09152E]'
+                                }`}
+                        >
+                            {isBossMode ? 'DRAGON RAID' : 'Classic Match'}
+                        </span>
+                        {isSubjectLocked && activeSubject?.name && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#0D1F44] border border-[#D8B878]/50 text-[#F5D78E]">
+                                <Lock className="w-3 h-3" />
+                                {activeSubject.name}
+                            </span>
+                        )}
+                    </div>
+                    <p className="text-xs text-[#A9B8D6] mt-0.5">
+                        {isBossMode
+                            ? 'Configure rules and attach study notes for your Volcanic Dragon battle'
+                            : 'Configure rules and attach study notes for your Classic Match'}
+                    </p>
+                </div>
+            </div>
+
+            {error && (
+                <div className="px-4 py-2.5 rounded-xl bg-rose-950/85 border border-rose-500/60 text-rose-200 text-xs font-bold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="rounded-2xl bg-[#0D1F44]/85 border border-[#D8B878]/30 p-5 space-y-4">
+                    <div className="flex items-center gap-2 text-sm font-black text-[#FAF6EE]">
+                        <span className="w-5 h-5 rounded-full bg-[#F5D78E] text-[#09152E] text-[11px] flex items-center justify-center">
+                            1
+                        </span>
+                        Configure your match
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs font-bold text-[#DCE6F8]">
+                            <span className="inline-flex items-center gap-1.5">
+                                Subject Folder
+                                {isSubjectLocked && (
+                                    <span className="text-[10px] font-semibold text-[#F5D78E]">(Locked from Shelf)</span>
+                                )}
+                            </span>
+                            {isSubjectLocked ? (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        onClearPreselectedSubject?.();
+                                        onNavigate?.('registration');
+                                    }}
+                                    className="text-[#F5D78E] hover:underline"
+                                >
+                                    Change Book
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={() => onNavigate?.('registration')}
+                                    className="text-[#6FA8FF] hover:underline"
+                                >
+                                    + New Folder
+                                </button>
+                            )}
+                        </div>
+                        <select
+                            value={selectedSubjectId}
+                            disabled={isSubjectLocked}
+                            onChange={(e) => {
+                                hydratedSubjectRef.current = '';
+                                resetSetupForFreshMatch(e.target.value);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl bg-[#09152E] border border-[#D8B878]/40 text-sm text-[#FAF6EE] disabled:opacity-85 disabled:cursor-not-allowed focus:outline-none focus:border-[#F5D78E]"
+                        >
+                            {registeredSubjects.length === 0 && (
+                                <option value="">Create a subject folder first…</option>
+                            )}
+                            {registeredSubjects.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                    {s.name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <div className="text-xs font-bold text-[#DCE6F8]">Question Format</div>
+                        <div className="grid grid-cols-2 gap-2">
+                            {[
+                                { id: 'MCQ', title: 'MCQ', desc: 'Pick the right answer' },
+                                { id: 'Fill-in-the-Blank', title: 'Fill-in-the-Blank', desc: 'Type the missing word' }
+                            ].map((opt) => (
+                                <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => setFormat(opt.id)}
+                                    className={`p-3 rounded-xl border text-center transition ${format === opt.id
+                                        ? 'bg-[#2C4E94]/70 border-[#F5D78E] text-[#FAF6EE] shadow-[0_0_16px_rgba(245,215,142,0.2)]'
+                                        : 'bg-[#09152E]/80 border-white/15 text-[#A9B8D6] hover:border-[#D8B878]/45'
+                                        }`}
+                                >
+                                    <div className="text-xs font-black">{opt.title}</div>
+                                    <div className="text-[10px] opacity-80">{opt.desc}</div>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {isBossMode ? (
+                        <div className="space-y-1.5">
+                            <div className="text-xs font-bold text-[#DCE6F8]">Timer Mode</div>
+                            <div className="px-3.5 py-2.5 rounded-xl bg-[#09152E]/90 border border-[#D8B878]/35 flex items-center justify-between">
+                                <span className="text-xs font-black text-[#F5D78E]">
+                                    Fixed Raid Countdown ({effectiveCountdownMinutes}m)
+                                </span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[#A9B8D6]">
+                                    Locked
+                                </span>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="space-y-1.5">
+                            <div className="text-xs font-bold text-[#DCE6F8]">Timer Mode</div>
+                            <div className="grid grid-cols-2 gap-2">
+                                {[
+                                    { val: true, title: `${effectiveCountdownMinutes}m Countdown`, desc: 'Beat the clock' },
+                                    { val: false, title: 'Count Up', desc: 'Take your time' }
+                                ].map((opt) => (
+                                    <button
+                                        key={String(opt.val)}
+                                        type="button"
+                                        onClick={() => setTimerOn(opt.val)}
+                                        className={`p-3 rounded-xl border text-center transition ${timerOn === opt.val
+                                            ? 'bg-[#2C4E94]/70 border-[#F5D78E] text-[#FAF6EE] shadow-[0_0_16px_rgba(245,215,142,0.2)]'
+                                            : 'bg-[#09152E]/80 border-white/15 text-[#A9B8D6] hover:border-[#D8B878]/45'
+                                            }`}
+                                    >
+                                        <div className="text-xs font-black">{opt.title}</div>
+                                        <div className="text-[10px] opacity-80">{opt.desc}</div>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                <div className="rounded-2xl bg-[#0D1F44]/85 border border-[#D8B878]/30 p-5 flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-sm font-black text-[#FAF6EE]">
+                            <span className="w-5 h-5 rounded-full bg-[#F5D78E] text-[#09152E] text-[11px] flex items-center justify-center">
+                                2
+                            </span>
+                            Load your notes &amp; subtopic
+                        </div>
+                        <span className="text-[11px] text-[#A9B8D6]">
+                            {files.length > 0 ? `${files.length} attached` : `${savedFileNames.length} saved`}
+                        </span>
+                    </div>
+
+                    <label className="flex-1 min-h-[150px] rounded-xl border-2 border-dashed border-[#D8B878]/35 bg-[#09152E]/70 hover:border-[#F5D78E]/70 transition flex flex-col items-center justify-center p-4 text-center cursor-pointer">
+                        <Upload className="w-6 h-6 text-[#F5D78E] mb-1.5" />
+                        <div className="text-xs font-bold text-[#FAF6EE]">Drop or click to add more notes</div>
+                        <div className="text-[10px] text-[#9BB0D4] mt-0.5">PDF, PPTX, TXT • max 10 MB each • up to 5 files</div>
+                        <input
+                            type="file"
+                            multiple
+                            accept=".pdf,.pptx,.txt"
+                            onChange={(e) => {
+                                handleFilesChange(e.target.files);
+                                e.target.value = '';
+                            }}
+                            className="hidden"
+                        />
+                    </label>
+
+                    {files.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                            {files.map((f, i) => (
+                                <span
+                                    key={`${f.name}-${i}`}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#09152E] border border-[#D8B878]/35 text-[11px] text-[#FAF6EE]"
+                                >
+                                    <FileText className="w-3 h-3 text-[#F5D78E]" />
+                                    <span className="max-w-[160px] truncate">{f.name}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeFile(i)}
+                                        className="text-[#A9B8D6] hover:text-rose-400"
+                                        title="Remove file"
+                                    >
+                                        <X className="w-3 h-3" />
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                    ) : savedFileNames.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {savedFileNames.map((name, i) => (
+                                <span
+                                    key={`${name}-${i}`}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#09152E]/85 border border-amber-400/40 text-[11px] text-[#F5D78E]"
+                                >
+                                    <FileText className="w-3 h-3" />
+                                    <span className="max-w-[190px] truncate">{name} (saved)</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeSavedName(i)}
+                                        className="text-[#A9B8D6] hover:text-rose-400"
+                                        title="Remove saved filename"
+                                    >
+                                        <X className="w-3 h-3" />
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                    ) : null}
+
+                    <div className="space-y-1">
+                        <div className="text-xs font-bold text-[#DCE6F8]">
+                            Subtopic Focus <span className="font-normal text-[#9BB0D4]">(Optional)</span>
+                        </div>
+                        <select
+                            value={selectedSubtopic}
+                            disabled={loadingSubtopics}
+                            onChange={(e) => handleSubtopicChange(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-[#09152E] border border-[#D8B878]/35 text-xs text-[#FAF6EE] focus:outline-none focus:border-[#F5D78E]"
+                        >
+                            <option value="">
+                                {loadingSubtopics ? 'Detecting subtopics…' : 'Full Material Overview'}
+                            </option>
+                            {subtopics.map((st) => (
+                                <option key={st} value={st}>
+                                    {st}
+                                </option>
+                            ))}
+                            {selectedSubtopic && !subtopics.includes(selectedSubtopic) && (
+                                <option value={selectedSubtopic}>{selectedSubtopic}</option>
+                            )}
+                        </select>
+                        <div className="text-[10px] text-amber-400/90">Do not upload private or personal documents.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div className="rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[#A9B8D6]">
+                    {isGuest
+                        ? 'Sign in to start a live battle'
+                        : !isReadyToStart
+                            ? 'Attach at least 1 file to start'
+                            : files.length === 0 && redoDrillId && savedFileNames.length > 0
+                                ? `Redo ready with saved notes (${activeSubject?.name || 'Subject'})`
+                                : isBossMode
+                                    ? `Ready to launch Dragon Raid${activeSubject?.name ? ` (${activeSubject.name})` : ''}`
+                                    : `Ready to start Classic Match${activeSubject?.name ? ` (${activeSubject.name})` : ''}`}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => onNavigate?.('mode-select')}
+                        className="px-4 py-2 rounded-xl bg-[#09152E] hover:bg-[#132959] border border-[#D8B878]/35 text-[#FAF6EE] text-xs font-bold transition"
+                    >
+                        Change Mode
+                    </button>
+                    <button
+                        type="submit"
+                        disabled={!isReadyToStart || isGuest}
+                        className={`px-5 py-2 rounded-xl text-xs font-black transition inline-flex items-center gap-1.5 ${isReadyToStart && !isGuest
+                            ? isBossMode
+                                ? 'bg-gradient-to-b from-amber-400 to-orange-500 text-[#09152E] shadow-[0_0_16px_rgba(249,115,22,0.4)] hover:brightness-110 cursor-pointer'
+                                : 'bg-gradient-to-b from-[#E5C98F] to-[#D8B878] text-[#09152E] shadow hover:brightness-105 cursor-pointer'
+                            : 'bg-[#1D2D50] border border-dashed border-[#A9B8D6]/45 text-[#FAF6EE]/80 opacity-75 cursor-not-allowed'
+                            }`}
+                    >
+                        {isBossMode ? (
+                            <>
+                                <Flame className="w-3.5 h-3.5" />
+                                Enter Dragon Raid
+                            </>
+                        ) : (
+                            'Start Classic Match'
+                        )}
+                    </button>
+                </div>
+            </div>
+        </form>
     );
 }
