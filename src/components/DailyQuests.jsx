@@ -33,6 +33,23 @@ function isSameKlDay(isoOrDate, targetKey) {
     return KL_DATE_FORMATTER.format(parsed) === targetKey;
 }
 
+function isDragonRaidSession(session) {
+    if (!session || typeof session !== 'object') return false;
+    if (session.isBossFight || session.isDragonRaid) return true;
+    const label = [
+        session.purpose,
+        session.mode,
+        session.arenaMode,
+        session.sessionType,
+        session.type,
+        session.format,
+    ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+    return label.includes('boss') || label.includes('raid') || label.includes('dragon');
+}
+
 function QuestArtwork({ src, alt, fallbackIcon: FallbackIcon, imgStyle }) {
     const [failed, setFailed] = useState(false);
 
@@ -128,11 +145,7 @@ export default function DailyQuests({
     const quests = useMemo(() => {
         const warmupCount = Math.min(1, todaySessions.length);
         const masteryCount = todaySessions.some((s) => Number(s?.score || 0) >= passTarget) ? 1 : 0;
-        const raidCount = todaySessions.some((s) =>
-            ['boss', 'raid'].includes(String(s?.purpose || s?.mode || '').toLowerCase())
-        )
-            ? 1
-            : 0;
+        const raidCount = todaySessions.some(isDragonRaidSession) ? 1 : 0;
 
         return [
             {

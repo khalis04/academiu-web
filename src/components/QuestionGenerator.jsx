@@ -410,6 +410,63 @@ export default function QuestionGenerator({
         }
     };
 
+    const handleGenerateNextClassicDrill = async () => {
+        if (!activeDrill || isGuest) return;
+        setError('');
+        setPhase('loading');
+
+        const subjectId = activeDrill.subjectId || selectedSubjectId;
+        const cachedEntry = materialsBySubject?.[subjectId];
+        const bucket = getSubtopicBucket(cachedEntry, activeDrill.subtopic);
+        const cachedFiles = Array.isArray(bucket?.files) && bucket.files.length > 0
+            ? bucket.files
+            : files;
+        const names = cachedFiles.length > 0
+            ? cachedFiles.map((f) => f.name)
+            : (bucket?.savedFileNames || activeDrill.fileNames || savedFileNames || []);
+
+        try {
+            const data = await createDrill({
+                subjectId,
+                subtopic: activeDrill.subtopic || 'Full Material Overview',
+                format: activeDrill.format || 'MCQ',
+                timerOn: Boolean(activeDrill.timerOn),
+                files: cachedFiles,
+                redoDrillId: activeDrill.drillId,
+                keptPreviousFiles: cachedFiles.length === 0 ? names : []
+            });
+
+            const resolvedDrillId = data?.drillId || data?.id;
+            const nextSessionPayload = {
+                drillId: resolvedDrillId,
+                subjectId,
+                subjectName: activeDrill.subjectName || activeSubject?.name || 'Subject',
+                subtopic: activeDrill.subtopic || 'Full Material Overview',
+                fileName: names.join(', '),
+                fileNames: names,
+                format: activeDrill.format || 'MCQ',
+                timerOn: Boolean(activeDrill.timerOn),
+                countdownMinutes: activeDrill.countdownMinutes ?? effectiveCountdownMinutes,
+                passTarget: activeDrill.passTarget ?? passTarget,
+                questions: Array.isArray(data?.questions) ? data.questions : [],
+                startedAt: Date.now()
+            };
+
+            setActiveDrill(nextSessionPayload);
+            setAnswers({});
+            setLastResult(null);
+            setReview([]);
+            setCurrentQIndex(0);
+            setShowReview(false);
+            setStartedAt(Date.now());
+            setSeconds(nextSessionPayload.timerOn ? (nextSessionPayload.countdownMinutes || effectiveCountdownMinutes) * 60 : 0);
+            setPhase('quiz');
+        } catch (err) {
+            setError(extractApiErrorMessage(err));
+            setPhase('result');
+        }
+    };
+
     const formatTime = (secs) => {
         const safe = Math.max(0, secs);
         return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
@@ -542,6 +599,13 @@ export default function QuestionGenerator({
         return (
             <div className="w-full max-w-3xl mx-auto p-4">
                 <div className="rounded-3xl bg-[#09152E]/95 border border-[#D8B878]/50 p-6 space-y-5 shadow-2xl">
+                    {error && (
+                        <div className="px-4 py-2.5 rounded-xl bg-rose-950/85 border border-rose-500/60 text-rose-200 text-xs font-bold flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{error}</span>
+                        </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-4">
                         {rankInfo?.currentTier && <RankCrest tierName={rankInfo.currentTier.name} size="md" />}
                         <div className="flex-1 min-w-[160px]">
@@ -621,18 +685,23 @@ export default function QuestionGenerator({
                         </button>
                         <button
                             type="button"
-                            onClick={() => setPhase('setup')}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0D1F44] border border-[#D8B878]/35 text-xs font-bold text-[#FAF6EE]"
+                            disabled={isGuest}
+                            onClick={handleGenerateNextClassicDrill}
+                            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-xs font-black disabled:opacity-50"
                         >
-                            <RotateCcw className="w-4 h-4 text-[#D8B878]" />
-                            Redo Setup
+                            <RotateCcw className="w-4 h-4" />
+                            Next Drill
                         </button>
                         <button
                             type="button"
-                            onClick={() => onNavigate?.('mode-select')}
-                            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-xs font-black"
+                            onClick={() => {
+                                setError('');
+                                setPhase('setup');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0D1F44] border border-[#D8B878]/35 text-xs font-bold text-[#FAF6EE]"
                         >
-                            New Match
+                            <Flame className="w-4 h-4 text-[#D8B878]" />
+                            Change Subject
                         </button>
                     </div>
                 </div>

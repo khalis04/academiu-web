@@ -55,6 +55,7 @@ export const createDrill = ({
     subtopic,
     format,
     timerOn,
+    mode = 'classic',
     files = [],
     redoDrillId = null,
     keptPreviousFiles = []
@@ -64,6 +65,7 @@ export const createDrill = ({
     form.append('subtopic', subtopic);
     form.append('format', format);
     form.append('timerOn', String(timerOn));
+    form.append('mode', mode);
 
     files.forEach((file) => form.append('files', file));
 

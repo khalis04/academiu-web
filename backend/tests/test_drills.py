@@ -135,6 +135,49 @@ def test_submit_drill_grades_and_calls_rpc(client, fake_db, monkeypatch):
     assert fake_db.tables["weakness_record"][0]["subject_name"] == "Math"
 
 
+def test_submit_drill_prefers_redeemed_answers_over_lock(client, fake_db, monkeypatch):
+    token = register(client)
+    uid = fake_db.tables["users"][0]["user_id"]
+    seed_subject(fake_db, uid)
+    seed_drill(fake_db, uid)
+    fake_db.tables["drill_answer_lock"] = [
+        {
+            "session_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            "question_id": "q2",
+            "student_answer": "A",
+            "is_correct": False,
+        }
+    ]
+
+    def fake_rpc(name, params):
+        class R:
+            data = [{"totalStars": 3, "winStreak": 1, "lossStreak": 0}]
+
+            def execute(self):
+                return self
+        return R()
+
+    monkeypatch.setattr(fake_db, "rpc", fake_rpc)
+
+    response = client.post(
+        "/api/drills/dddddddd-dddd-4ddd-8ddd-dddddddddddd/submit",
+        json={
+            "answers": [
+                {"questionId": "q1", "answer": "B"},
+                {"questionId": "q2", "answer": "B"},
+            ],
+            "timeSpentSeconds": 90,
+            "autoSubmitted": False,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["correct"] == 2
+    assert result["score"] == 100
+
+
 def test_submit_already_submitted(client, fake_db):
     token = register(client)
     uid = fake_db.tables["users"][0]["user_id"]

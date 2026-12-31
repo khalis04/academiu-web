@@ -29,6 +29,7 @@ import {
   createSubject,
   updateSubject,
   deleteSubject,
+  createDrill,
   deleteDrill,
   claimDailyQuest,
   logout as apiLogout,
@@ -652,6 +653,52 @@ export default function App() {
     navigateToTab('boss-fight');
   };
 
+  const handleGenerateNextBossDrill = async (prevSetup) => {
+    const subjectId = prevSetup?.subjectId || bossSession?.subjectId;
+    const subtopicValue = prevSetup?.subtopic || bossSession?.subtopic || 'Full Material Overview';
+    const formatValue = prevSetup?.format || bossSession?.format || 'MCQ';
+    const cachedEntry = materialsBySubject?.[subjectId];
+    const bucketKey = normalizeSubtopicBucketKey(subtopicValue);
+    const bucket = cachedEntry?.bySubtopic?.[bucketKey];
+    const cachedFiles = Array.isArray(bucket?.files) && bucket.files.length > 0
+      ? bucket.files
+      : (Array.isArray(cachedEntry?.files) ? cachedEntry.files : []);
+    const fileNames = cachedFiles.length > 0
+      ? cachedFiles.map((f) => f.name)
+      : (bucket?.savedFileNames || prevSetup?.fileNames || bossSession?.fileNames || []);
+
+    const data = await createDrill({
+      subjectId,
+      subtopic: subtopicValue,
+      format: formatValue,
+      timerOn: true,
+      mode: 'boss_fight',
+      files: cachedFiles,
+      redoDrillId: prevSetup?.drillId || bossSession?.drillId,
+      keptPreviousFiles: cachedFiles.length === 0 ? fileNames : []
+    });
+
+    const resolvedDrillId = data?.drillId || data?.id;
+    const nextSession = {
+      drillId: resolvedDrillId,
+      subjectId,
+      subjectName: prevSetup?.subjectName || bossSession?.subjectName || 'Subject',
+      subtopic: subtopicValue,
+      fileName: fileNames.join(', '),
+      fileNames,
+      format: formatValue,
+      mode: 'boss_fight',
+      timerOn: true,
+      countdownMinutes: prevSetup?.countdownMinutes ?? bossSession?.countdownMinutes ?? Math.max(1, Number(systemConfig.countdownMinutes) || 10),
+      passTarget: prevSetup?.passTarget ?? bossSession?.passTarget ?? systemConfig.passTarget,
+      bossStages: prevSetup?.bossStages ?? bossSession?.bossStages,
+      questions: Array.isArray(data?.questions) ? data.questions : [],
+      startedAt: Date.now()
+    };
+
+    setBossSession(nextSession);
+  };
+
   const handleDeleteDrillFile = async (drillId) => {
     await deleteDrill(drillId);
     setMatchHistory((prev) => prev.filter((m) => m.id !== drillId));
@@ -868,6 +915,7 @@ export default function App() {
             rankInfo={rankInfo}
             passTarget={systemConfig.passTarget}
             onCompleteDrill={handleCompleteDrill}
+            onGenerateNextDrill={handleGenerateNextBossDrill}
             onRequestFreshQuestions={() => {
               setBossSession(null);
               navigateToTab('mode-select');

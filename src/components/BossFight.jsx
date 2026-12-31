@@ -28,6 +28,7 @@ const BASE_DAMAGE = 120;
 const CRIT_DAMAGE = 150;
 const MAX_HEARTS = 3;
 const STARTING_SHIELDS = 1;
+const MAX_REDEMPTION_QUESTIONS = 2;
 
 const DEFAULT_BOSS_STAGES = [
     { name: 'Ember Hatchling', imageSrc: '/bosses/hatchling.png' },
@@ -114,7 +115,36 @@ const buildDragonStages = (questionCount, fallbackImage, customStages = null) =>
     });
 };
 
+const getQuestionDiagramSrc = (q) => {
+    if (!q || typeof q !== 'object') return '';
+    const candidates = [
+        q.diagramUrl,
+        q.diagram_url,
+        q.diagramSrc,
+        q.diagram,
+        q.imageUrl,
+        q.image_url,
+        q.imageSrc,
+        q.image,
+        q.figureUrl,
+        q.attachmentUrl,
+        q.figure?.url,
+        q.attachment?.url
+    ];
+    for (const val of candidates) {
+        if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+    return '';
+};
+
 const getLimitSeconds = (s) => Math.max(1, Number(s?.countdownMinutes) || 5) * 60;
+
+const computeStarsForScore = (score, passTarget) => {
+    if (score >= 100) return 3;
+    if (score >= 70) return 2;
+    if (score >= passTarget) return 1;
+    return 0;
+};
 
 const EMBERS = Array.from({ length: 18 }, (_, i) => ({
     id: i,
@@ -207,6 +237,7 @@ export default function BossFight({
     bossStages = DEFAULT_BOSS_STAGES,
     onCompleteDrill,
     onRequestFreshQuestions,
+    onGenerateNextDrill,
     onNavigate,
     onExit
 }) {
@@ -227,6 +258,7 @@ export default function BossFight({
     const [feedbackByQ, setFeedbackByQ] = useState({});
     const [checkingAnswer, setCheckingAnswer] = useState(false);
     const [actionError, setActionError] = useState('');
+    const [generatingNext, setGeneratingNext] = useState(false);
     const [seconds, setSeconds] = useState(() =>
         session?.timerOn ? getLimitSeconds(session) : 0
     );
@@ -237,6 +269,7 @@ export default function BossFight({
     const [stageTransitioning, setStageTransitioning] = useState(false);
     const [redemptionQueue, setRedemptionQueue] = useState([]);
     const [redemptionCursor, setRedemptionCursor] = useState(0);
+    const [redemptionEpoch, setRedemptionEpoch] = useState(0);
     const [redemptionMode, setRedemptionMode] = useState(false);
     const [hearts, setHearts] = useState(MAX_HEARTS);
     const [combo, setCombo] = useState(0);
@@ -269,6 +302,12 @@ export default function BossFight({
     const finishingRef = useRef(false);
     const handleFinishBattleRef = useRef(null);
     const userAnswersRef = useRef({});
+    const missedQuestionIdsRef = useRef(new Set());
+    const redemptionIdsRef = useRef(new Set());
+    const redemptionAskedIdsRef = useRef(new Set());
+    const finalCorrectByQRef = useRef({});
+    const redemptionUsedRef = useRef(false);
+    const lastMainQuestionIdxRef = useRef(null);
     const knockoutTimerRef = useRef(null);
     const stageAdvanceTimerRef = useRef(null);
     const vfxTimersRef = useRef([]);
@@ -366,6 +405,12 @@ export default function BossFight({
         completedOnceRef.current = false;
         finishingRef.current = false;
         userAnswersRef.current = {};
+        missedQuestionIdsRef.current = new Set();
+        redemptionIdsRef.current = new Set();
+        redemptionAskedIdsRef.current = new Set();
+        finalCorrectByQRef.current = {};
+        redemptionUsedRef.current = false;
+        lastMainQuestionIdxRef.current = null;
 
         setPhase('playing');
         setCurrentIdx(0);
@@ -374,6 +419,7 @@ export default function BossFight({
         setFeedbackByQ({});
         setCheckingAnswer(false);
         setActionError('');
+        setGeneratingNext(false);
         setSeconds(timerOn ? limit : 0);
         setStageIdx(0);
         setStageHp(initialStages[0]?.maxHp || BASE_DAMAGE);
@@ -381,6 +427,7 @@ export default function BossFight({
         setStageTransitioning(false);
         setRedemptionQueue([]);
         setRedemptionCursor(0);
+        setRedemptionEpoch(0);
         setRedemptionMode(false);
         setHearts(MAX_HEARTS);
         setCombo(0);
@@ -421,9 +468,11 @@ export default function BossFight({
         ? redemptionQueue[redemptionCursor] ?? 0
         : currentIdx;
     const currentQ = questions[activeQuestionIndex] || null;
+    const currentDiagramSrc = getQuestionDiagramSrc(currentQ);
+
     const currentFeedbackKey = currentQ
         ? redemptionMode
-            ? `redemption:${stageIdx}:${redemptionCursor}:${currentQ.id}`
+            ? `redemption:${stageIdx}:${redemptionEpoch}:${redemptionCursor}:${currentQ.id}`
             : currentQ.id
         : null;
     const currentFeedback = currentFeedbackKey ? feedbackByQ[currentFeedbackKey] || null : null;
@@ -434,7 +483,7 @@ export default function BossFight({
         if (!currentQ) return;
         setDraftText(redemptionMode ? '' : userAnswersRef.current[currentQ.id] || '');
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeQuestionIndex, redemptionMode, redemptionCursor, session?.drillId]);
+    }, [activeQuestionIndex, redemptionMode, redemptionCursor, redemptionEpoch, session?.drillId]);
 
     const handleFinishBattle = useCallback(
         async (autoSubmitted = false, latestAnswers = null) => {
@@ -468,10 +517,39 @@ export default function BossFight({
                     format: session.format || 'MCQ'
                 });
 
-                setLastResult(mapped);
+                const trackedCorrect = questions.reduce(
+                    (acc, q) => acc + (finalCorrectByQRef.current[q.id] ? 1 : 0),
+                    0
+                );
+                const trackedScore = Math.round(
+                    (trackedCorrect / Math.max(1, questions.length)) * 100
+                );
+
+                const useTrackedOutcome = redemptionUsedRef.current;
+                const finalCorrect = useTrackedOutcome ? trackedCorrect : (mapped.correct ?? trackedCorrect);
+                const finalScore = useTrackedOutcome ? trackedScore : (mapped.score ?? trackedScore);
+                const finalStars = computeStarsForScore(finalScore, effectivePassTarget);
+                const prevStars = Math.max(0, (mapped.totalStars ?? 0) - (mapped.starDelta ?? 0));
+                const finalStarDelta = useTrackedOutcome
+                    ? finalStars - (mapped.starsEarned ?? 0)
+                    : (typeof mapped.starDelta === 'number'
+                        ? mapped.starDelta
+                        : finalStars);
+
+                const finalMapped = {
+                    ...mapped,
+                    correct: finalCorrect,
+                    total: questions.length,
+                    score: finalScore,
+                    starsEarned: finalStars,
+                    starDelta: finalStarDelta,
+                    totalStars: useTrackedOutcome ? prevStars + finalStars : mapped.totalStars
+                };
+
+                setLastResult(finalMapped);
                 setReview(Array.isArray(data.review) ? data.review : []);
                 setPhase('result');
-                playSfx(hearts > 0 && mapped.score >= effectivePassTarget ? 'victory' : 'defeat');
+                playSfx(hearts > 0 && finalMapped.score >= effectivePassTarget ? 'victory' : 'defeat');
 
                 if (!completedOnceRef.current) {
                     completedOnceRef.current = true;
@@ -539,7 +617,16 @@ export default function BossFight({
                     answer: answerValue
                 });
 
-                const finalAnswer = res.studentAnswer ?? answerValue;
+                const isAnswerCorrect = redemptionMode
+                    ? (isMcq
+                        ? String(answerValue).trim().toUpperCase() === String(res.correctLetter || '').trim().toUpperCase()
+                        : String(answerValue).trim().toLowerCase() === String(res.correctAnswer || '').trim().toLowerCase())
+                    : Boolean(res.isCorrect);
+
+                const finalAnswer = redemptionMode
+                    ? answerValue
+                    : (res.studentAnswer ?? answerValue);
+
                 const nextAnswers = { ...userAnswersRef.current, [currentQ.id]: finalAnswer };
                 userAnswersRef.current = nextAnswers;
                 setUserAnswers(nextAnswers);
@@ -547,7 +634,9 @@ export default function BossFight({
                 let shieldUsed = false;
                 let nextHearts = hearts;
 
-                if (res.isCorrect) {
+                if (isAnswerCorrect) {
+                    missedQuestionIdsRef.current.delete(currentQ.id);
+                    finalCorrectByQRef.current[currentQ.id] = true;
                     const nextCombo = combo + 1;
                     const isCrit = nextCombo >= 3;
                     const dmg = isCrit ? CRIT_DAMAGE : BASE_DAMAGE;
@@ -576,12 +665,18 @@ export default function BossFight({
                     if (nextHp === 0 && !defeatedStages.includes(stageIdx)) {
                         setDefeatedStages((prev) => [...prev, stageIdx]);
                         setDeathBurstPlayed(true);
-                        setRedemptionMode(false);
-                        setRedemptionQueue([]);
-                        setRedemptionCursor(0);
+                        if (!redemptionMode) {
+                            setRedemptionMode(false);
+                            setRedemptionQueue([]);
+                            setRedemptionCursor(0);
+                            setRedemptionEpoch(0);
+                            redemptionIdsRef.current = new Set();
+                            redemptionAskedIdsRef.current = new Set();
+                            lastMainQuestionIdxRef.current = null;
+                        }
                         scheduleVfx(() => setDeathBurstPlayed(false), 1850);
 
-                        if (!isFinalStage) {
+                        if (!isFinalStage && !redemptionMode) {
                             setStageTransitioning(true);
                             stageAdvanceTimerRef.current = setTimeout(() => {
                                 const nextStageIndex = stageIdx + 1;
@@ -594,6 +689,11 @@ export default function BossFight({
                         }
                     }
                 } else {
+                    missedQuestionIdsRef.current.add(currentQ.id);
+                    finalCorrectByQRef.current[currentQ.id] = false;
+                    if (redemptionMode) {
+                        redemptionUsedRef.current = true;
+                    }
                     setCombo(0);
                     if (shieldCharges > 0) {
                         shieldUsed = true;
@@ -614,11 +714,16 @@ export default function BossFight({
                     }
                 }
 
+                if (redemptionMode) {
+                    redemptionAskedIdsRef.current.add(currentQ.id);
+                    redemptionIdsRef.current.delete(currentQ.id);
+                }
+
                 if (currentFeedbackKey) {
                     setFeedbackByQ((prev) => ({
                         ...prev,
                         [currentFeedbackKey]: {
-                            isCorrect: res.isCorrect,
+                            isCorrect: isAnswerCorrect,
                             studentAnswer: finalAnswer,
                             correctAnswer: res.correctAnswer,
                             correctLetter: res.correctLetter,
@@ -650,6 +755,7 @@ export default function BossFight({
             handleFinishBattle,
             hearts,
             isFinalStage,
+            isMcq,
             knockedOut,
             phase,
             playSfx,
@@ -703,7 +809,25 @@ export default function BossFight({
     const handleAdvance = useCallback(() => {
         if (phase !== 'playing' || !currentFeedback || knockedOut || stageTransitioning) return;
 
-        // Current dragon is dead:
+        const buildRedemptionPool = (excludeIdx) => {
+            const idToIdx = new Map(questions.map((q, idx) => [q.id, idx]));
+            const poolIndices = Array.from(redemptionIdsRef.current)
+                .filter((id) => !redemptionAskedIdsRef.current.has(id))
+                .map((id) => idToIdx.get(id))
+                .filter((idx) => typeof idx === 'number' && idx !== excludeIdx);
+
+            return poolIndices.slice(0, MAX_REDEMPTION_QUESTIONS);
+        };
+
+        if (redemptionMode) {
+            if (redemptionCursor < redemptionQueue.length - 1) {
+                setRedemptionCursor((c) => c + 1);
+            } else {
+                handleFinishBattle(false);
+            }
+            return;
+        }
+
         if (stageHp === 0) {
             if (isFinalStage) {
                 handleFinishBattle(false);
@@ -715,23 +839,11 @@ export default function BossFight({
                 setRedemptionMode(false);
                 setRedemptionQueue([]);
                 setRedemptionCursor(0);
+                setRedemptionEpoch(0);
+                redemptionIdsRef.current = new Set();
+                redemptionAskedIdsRef.current = new Set();
+                lastMainQuestionIdxRef.current = null;
                 setCurrentIdx((prev) => Math.min(questions.length - 1, Math.max(prev + 1, nextStage?.startQ ?? prev + 1)));
-            }
-            return;
-        }
-
-        // Current dragon is STILL ALIVE -> stay on this dragon and enter/continue Redemption Questions
-        if (redemptionMode) {
-            if (redemptionCursor < redemptionQueue.length - 1) {
-                setRedemptionCursor((c) => c + 1);
-            } else {
-                // Recycle missed questions for another redemption pass until this dragon is slain
-                const missedIndices = questions
-                    .map((q, idx) => (!userAnswersRef.current[q.id] || feedbackByQ[q.id]?.isCorrect === false ? idx : -1))
-                    .filter((idx) => idx !== -1);
-                const pool = missedIndices.length > 0 ? missedIndices : questions.map((_, idx) => idx);
-                setRedemptionQueue(pool);
-                setRedemptionCursor(0);
             }
             return;
         }
@@ -739,27 +851,28 @@ export default function BossFight({
         if (currentIdx < questions.length - 1) {
             setCurrentIdx((i) => i + 1);
         } else {
-            // Ran out of main questions while dragon is still alive -> Redemption Round
-            const missedIndices = questions
-                .map((q, idx) => {
-                    const ans = userAnswersRef.current[q.id];
-                    const missed = Object.entries(feedbackByQ).some(
-                        ([key, fb]) => (key === q.id || key.endsWith(`:${q.id}`)) && !fb?.isCorrect
-                    );
-                    return !ans || missed ? idx : -1;
-                })
-                .filter((idx) => idx !== -1);
-
-            const pool = missedIndices.length > 0 ? missedIndices : questions.map((_, idx) => idx);
-            setRedemptionQueue(pool);
+            lastMainQuestionIdxRef.current = currentIdx;
+            const missedIds = questions
+                .filter((q) => missedQuestionIdsRef.current.has(q.id))
+                .slice(0, MAX_REDEMPTION_QUESTIONS)
+                .map((q) => q.id);
+            redemptionAskedIdsRef.current = new Set();
+            redemptionIdsRef.current = new Set(missedIds);
+            const nextPool = buildRedemptionPool(currentIdx);
+            if (nextPool.length === 0) {
+                handleFinishBattle(false);
+                return;
+            }
+            setRedemptionQueue(nextPool);
             setRedemptionCursor(0);
+            setRedemptionEpoch((e) => e + 1);
             setRedemptionMode(true);
+            redemptionUsedRef.current = true;
             triggerPopup('REDEMPTION ROUND!', 'charge');
         }
     }, [
         currentFeedback,
         currentIdx,
-        feedbackByQ,
         handleFinishBattle,
         isFinalStage,
         knockedOut,
@@ -773,6 +886,41 @@ export default function BossFight({
         stageTransitioning,
         stages,
         triggerPopup
+    ]);
+
+    const handleNextSameSetup = useCallback(async () => {
+        if (generatingNext) return;
+        if (!onGenerateNextDrill) {
+            onRequestFreshQuestions?.();
+            return;
+        }
+        setActionError('');
+        setGeneratingNext(true);
+        try {
+            await onGenerateNextDrill({
+                drillId: session?.drillId,
+                subjectId: session?.subjectId,
+                subjectName: session?.subjectName,
+                subtopic: session?.subtopic,
+                fileName: session?.fileName,
+                fileNames: session?.fileNames,
+                format: session?.format,
+                timerOn: session?.timerOn,
+                countdownMinutes: session?.countdownMinutes,
+                passTarget: effectivePassTarget,
+                bossStages: session?.bossStages
+            });
+        } catch (err) {
+            setActionError(err?.detail || 'Could not generate the next drill. Try again.');
+        } finally {
+            setGeneratingNext(false);
+        }
+    }, [
+        effectivePassTarget,
+        generatingNext,
+        onGenerateNextDrill,
+        onRequestFreshQuestions,
+        session
     ]);
 
     useEffect(() => {
@@ -878,76 +1026,12 @@ export default function BossFight({
             <style>{BOSS_STYLES}</style>
 
             <div
-                className={`relative flex-1 min-h-0 w-full h-full rounded-2xl overflow-hidden border flex flex-col justify-between bg-[#070A10] text-[#FAF6EE] select-none transition ${shakeArena ? 'bf-shake' : ''
+                className={`relative flex-1 min-h-0 w-full h-full rounded-2xl overflow-hidden border flex flex-col gap-3 p-3 md:p-4 bg-[#081326] text-[#FAF6EE] select-none transition ${shakeArena ? 'bf-shake' : ''
                     } ${isRagePhase
                         ? 'border-red-500/80 bf-rage'
-                        : 'border-[#D8B878]/45 shadow-2xl'
+                        : 'border-[#D8B878]/60 shadow-2xl'
                     }`}
             >
-                {/* Blurred ambient fill behind the full dragon so there are no harsh black bars */}
-                <img
-                    src={currentStage.imageSrc}
-                    alt=""
-                    aria-hidden="true"
-                    style={{
-                        filter:
-                            currentStage.imageFilter && currentStage.imageFilter !== 'none'
-                                ? `${currentStage.imageFilter} blur(28px)`
-                                : 'blur(28px)'
-                    }}
-                    className="absolute inset-0 w-full h-full object-cover scale-110 opacity-45 pointer-events-none"
-                />
-
-                {/* FULL, UNCROPPED DRAGON ARTWORK WITH STAGE PROGRESSION */}
-                <img
-                    key={currentStage.id}
-                    src={currentStage.imageSrc}
-                    alt={currentStage.name}
-                    style={{
-                        filter:
-                            !isCurrentStageDead && currentStage.imageFilter !== 'none'
-                                ? currentStage.imageFilter
-                                : undefined
-                    }}
-                    className={`absolute inset-x-0 top-0 w-full h-full object-contain object-top pointer-events-none transition duration-200 ${isCurrentStageDead
-                        ? 'bf-dragon-dead'
-                        : stageIdx > 0 && !deathBurstPlayed
-                            ? 'bf-dragon-enter'
-                            : slashBurst > 0 && shakeArena
-                                ? 'brightness-125 contrast-110'
-                                : 'brightness-100'
-                        }`}
-                />
-
-                {/* Subtle top & bottom fade only */}
-                <div
-                    className="absolute inset-0 pointer-events-none"
-                    style={{
-                        background:
-                            'linear-gradient(180deg, rgba(7,10,16,0.72) 0%, rgba(7,10,16,0.0) 18%, rgba(7,10,16,0.0) 72%, rgba(7,10,16,0.82) 100%)'
-                    }}
-                />
-
-                {/* Ambient rising ember sparks tinted to current dragon tier */}
-                <div className="absolute inset-0 overflow-hidden pointer-events-none z-[1]">
-                    {EMBERS.map((e) => (
-                        <span
-                            key={e.id}
-                            className="bf-ember absolute bottom-10 rounded-full"
-                            style={{
-                                left: e.left,
-                                width: e.size,
-                                height: e.size,
-                                background: isRagePhase ? '#ff4d2e' : currentStage.auraColor,
-                                boxShadow: `0 0 8px ${isRagePhase ? '#ff2e00' : currentStage.auraColor}`,
-                                '--bf-dur': e.duration,
-                                '--bf-delay': e.delay,
-                                '--bf-drift': e.drift
-                            }}
-                        />
-                    ))}
-                </div>
-
                 {/* Impact overlays */}
                 {redFlash && <div className="absolute inset-0 bg-red-600/35 pointer-events-none z-20" />}
                 {shieldFlash && (
@@ -961,7 +1045,7 @@ export default function BossFight({
                 )}
 
                 {/* TOP ORNATE GOLD BOSS HP BAR + STAGE GAUNTLET PIPS */}
-                <div className="relative z-10 w-full max-w-[1040px] mx-auto px-4 pt-3 shrink-0">
+                <div className="relative z-10 w-full shrink-0">
                     <div className="flex items-end justify-between gap-2 mb-1.5">
                         <div className="flex items-center gap-2 min-w-0 flex-wrap">
                             <span className="font-serif font-black tracking-wider text-base md:text-2xl uppercase text-[#FAF6EE] drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] leading-none">
@@ -1073,321 +1157,386 @@ export default function BossFight({
                     )}
                 </div>
 
-                {/* OPEN DRAGON ARENA — keeps the dragon unobstructed and shrinks gracefully for long options */}
-                <div className="relative z-10 flex-1 min-h-[96px] flex items-center justify-center pointer-events-none">
-                    {slashBurst > 0 && (
-                        <div key={slashBurst} className="absolute inset-0 flex items-center justify-center">
-                            <div
-                                className={`bf-hit-ring absolute w-24 h-24 rounded-full border-4 ${critBurst ? 'border-amber-300 shadow-[0_0_28px_rgba(251,191,36,0.9)]' : 'border-orange-400'
-                                    }`}
-                            />
-                            <div
-                                className={`bf-slash w-64 md:w-96 h-2 rounded-full ${critBurst
-                                    ? 'bg-gradient-to-r from-transparent via-amber-200 to-transparent shadow-[0_0_22px_#fbbf24]'
-                                    : 'bg-gradient-to-r from-transparent via-orange-200 to-transparent shadow-[0_0_16px_#f97316]'
-                                    }`}
-                            />
-                        </div>
-                    )}
-
-                    {isCurrentStageDead && deathBurstPlayed && (
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
-                            <div className="bf-death-ring absolute w-40 h-40 rounded-full border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.9)]" />
-                            <div
-                                className="bf-death-ring absolute w-28 h-28 rounded-full border-orange-500 shadow-[0_0_35px_rgba(249,115,22,0.85)]"
-                                style={{ animationDelay: '0.15s' }}
-                            />
-                            <span className="bf-slain-banner font-serif font-black text-3xl md:text-5xl text-amber-200 uppercase drop-shadow-[0_4px_24px_rgba(245,158,11,0.95)]">
-                                {isFinalStage ? 'Dragon Slain' : `${currentStage.name} Slain`}
-                            </span>
-                        </div>
-                    )}
-
-                    {stageTransitioning && !isFinalStage && (
-                        <div className="px-3.5 py-1 rounded-full bg-[#09152E]/88 border border-[#F5D78E]/70 text-[10px] font-black tracking-widest uppercase text-[#F5D78E] animate-pulse">
-                            Next Dragon Rising…
-                        </div>
-                    )}
-
-                    {popup && (
-                        <div
-                            key={popup.id}
-                            className={`bf-pop absolute left-[58%] md:left-[60%] top-[24%] font-serif font-black italic tracking-wide ${popupClass}`}
-                        >
-                            {popup.text}
-                        </div>
-                    )}
-                </div>
-
-                {/* PHASE: PLAYING — COMPACT SINGLE-COLUMN PANEL SO MORE DRAGON SHOWS */}
+                {/* PHASE: PLAYING — SIDE-BY-SIDE DRAGON ARENA (LEFT) + QUESTION PANEL (RIGHT) */}
                 {phase === 'playing' && currentQ && (
-                    <div className="relative z-10 w-full max-w-[960px] mx-auto px-3 pb-2 shrink-0 max-h-[46%] flex flex-col">
-                        {actionError && (
-                            <div className="mb-1 px-2.5 py-0.5 rounded-lg bg-rose-950/92 border border-rose-500/60 text-rose-200 text-[10px] font-bold flex items-center justify-between gap-2 shrink-0">
-                                <span className="flex items-center gap-1.5 truncate">
-                                    <AlertCircle className="w-3 h-3 shrink-0" />
-                                    <span className="truncate">{actionError}</span>
-                                </span>
-                                {(allAnswered || (timerOn && seconds === 0)) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleFinishBattle(timerOn && seconds === 0)}
-                                        className="px-2 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black shrink-0"
-                                    >
-                                        Retry Submit
-                                    </button>
-                                )}
-                            </div>
-                        )}
+                    <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+                        {/* LEFT COLUMN: Framed Dragon Viewport + Bottom HUD Bar */}
+                        <div className="lg:col-span-5 min-h-[220px] rounded-xl bg-[#070A10] border-2 border-[#D8B878]/75 overflow-hidden flex flex-col justify-between shadow-2xl">
+                            <div className="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center">
+                                <img
+                                    src={currentStage.imageSrc}
+                                    alt=""
+                                    aria-hidden="true"
+                                    style={{
+                                        filter:
+                                            currentStage.imageFilter && currentStage.imageFilter !== 'none'
+                                                ? `${currentStage.imageFilter} blur(24px)`
+                                                : 'blur(24px)'
+                                    }}
+                                    className="absolute inset-0 w-full h-full object-cover scale-110 opacity-40 pointer-events-none"
+                                />
+                                <img
+                                    key={currentStage.id}
+                                    src={currentStage.imageSrc}
+                                    alt={currentStage.name}
+                                    style={{
+                                        filter:
+                                            !isCurrentStageDead && currentStage.imageFilter !== 'none'
+                                                ? currentStage.imageFilter
+                                                : undefined
+                                    }}
+                                    className={`relative z-[1] w-full h-full object-contain object-center pointer-events-none transition duration-200 ${isCurrentStageDead
+                                        ? 'bf-dragon-dead'
+                                        : stageIdx > 0 && !deathBurstPlayed
+                                            ? 'bf-dragon-enter'
+                                            : slashBurst > 0 && shakeArena
+                                                ? 'brightness-125 contrast-110'
+                                                : 'brightness-100'
+                                        }`}
+                                />
 
-                        {showFullExplanation && currentFeedback?.explanation && (
-                            <div className="mb-1 rounded-lg bg-[#09152E]/96 backdrop-blur-md border border-[#D8B878]/65 px-2.5 py-1.5 text-[10px] text-[#FAF6EE] shadow-2xl flex items-start justify-between gap-2 shrink-0">
-                                <span className="leading-snug">{currentFeedback.explanation}</span>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowFullExplanation(false)}
-                                    className="text-[9px] font-black text-[#D8B878] hover:underline shrink-0"
-                                >
-                                    Hide
-                                </button>
-                            </div>
-                        )}
+                                <div className="absolute inset-0 overflow-hidden pointer-events-none z-[2]">
+                                    {EMBERS.map((e) => (
+                                        <span
+                                            key={e.id}
+                                            className="bf-ember absolute bottom-4 rounded-full"
+                                            style={{
+                                                left: e.left,
+                                                width: e.size,
+                                                height: e.size,
+                                                background: isRagePhase ? '#ff4d2e' : currentStage.auraColor,
+                                                boxShadow: `0 0 8px ${isRagePhase ? '#ff2e00' : currentStage.auraColor}`,
+                                                '--bf-dur': e.duration,
+                                                '--bf-delay': e.delay,
+                                                '--bf-drift': e.drift
+                                            }}
+                                        />
+                                    ))}
+                                </div>
 
-                        <div className="rounded-lg bg-[#0A1526]/92 backdrop-blur-md border-2 border-[#D8B878]/80 shadow-[0_8px_24px_rgba(0,0,0,0.85)] overflow-y-auto game-scroll min-h-0">
-                            <div className="flex flex-col sm:flex-row items-stretch">
-                                {/* LEFT COLUMN: Slimmed Hearts, Combo & Power-ups */}
-                                <div className="sm:w-[122px] shrink-0 px-2 py-1.5 flex sm:flex-col items-center justify-between gap-1.5 bg-[#07101F]/85 sm:border-r border-[#D8B878]/45">
-                                    <div className="flex items-center gap-1.5 sm:flex-col sm:gap-1">
-                                        <div className="flex items-center gap-0.5" title="Hearts">
-                                            {[0, 1, 2].map((i) => (
-                                                <Heart
-                                                    key={i}
-                                                    className={`w-3.5 h-3.5 transition-all ${i < hearts
-                                                        ? 'text-rose-500 fill-rose-500 drop-shadow-[0_0_5px_rgba(244,63,94,0.8)]'
-                                                        : 'text-slate-600 scale-90'
-                                                        }`}
-                                                />
-                                            ))}
-                                        </div>
-
+                                {slashBurst > 0 && (
+                                    <div key={slashBurst} className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
                                         <div
-                                            className={`px-1.5 py-0.5 rounded-sm border text-[9px] font-black tracking-wide leading-none flex items-center gap-1 ${isCritActive
-                                                ? 'bg-amber-500/25 border-amber-300 text-amber-200 shadow-[0_0_8px_rgba(251,191,36,0.45)]'
-                                                : 'bg-[#1D2433] border-[#D8B878]/65 text-[#F5D78E]'
+                                            className={`bf-hit-ring absolute w-24 h-24 rounded-full border-4 ${critBurst ? 'border-amber-300 shadow-[0_0_28px_rgba(251,191,36,0.9)]' : 'border-orange-400'
                                                 }`}
-                                        >
-                                            {isCritActive && <Zap className="w-2.5 h-2.5 text-amber-300" />}
-                                            COMBO x{Math.max(1, combo)}
+                                        />
+                                        <div
+                                            className={`bf-slash w-60 h-2 rounded-full ${critBurst
+                                                ? 'bg-gradient-to-r from-transparent via-amber-200 to-transparent shadow-[0_0_22px_#fbbf24]'
+                                                : 'bg-gradient-to-r from-transparent via-orange-200 to-transparent shadow-[0_0_16px_#f97316]'
+                                                }`}
+                                        />
+                                    </div>
+                                )}
+
+                                {isCurrentStageDead && deathBurstPlayed && (
+                                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                                        <div className="bf-death-ring absolute w-36 h-36 rounded-full border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.9)]" />
+                                        <span className="bf-slain-banner font-serif font-black text-2xl md:text-3xl text-amber-200 uppercase drop-shadow-[0_4px_24px_rgba(245,158,11,0.95)]">
+                                            {isFinalStage ? 'Dragon Slain' : `${currentStage.name} Slain`}
+                                        </span>
+                                    </div>
+                                )}
+
+                                {stageTransitioning && !isFinalStage && (
+                                    <div className="absolute inset-0 flex items-center justify-center z-20">
+                                        <div className="px-3.5 py-1 rounded-full bg-[#09152E]/90 border border-[#F5D78E]/70 text-[10px] font-black tracking-widest uppercase text-[#F5D78E] animate-pulse">
+                                            Next Dragon Rising…
                                         </div>
                                     </div>
+                                )}
 
-                                    <div className="flex items-center gap-1">
-                                        <button
-                                            type="button"
-                                            disabled={!isMcq || fiftyUsed || usingFifty || checkingAnswer || Boolean(currentFeedback) || knockedOut}
-                                            onClick={handleUseFiftyFifty}
-                                            title={isMcq ? 'Eliminate 2 wrong options once per battle (Q)' : 'MCQ only'}
-                                            className={`w-10 h-9 rounded border flex flex-col items-center justify-center text-[8px] font-black transition relative ${isMcq && !fiftyUsed && !currentFeedback && !knockedOut
-                                                ? 'bg-[#111E36] border-[#D8B878]/80 text-[#FAF6EE] hover:border-[#F5D78E] hover:brightness-110'
-                                                : 'bg-slate-900/70 border-slate-700 text-slate-500 opacity-45 cursor-not-allowed'
-                                                }`}
-                                        >
-                                            <span className="absolute top-0 left-0.5 text-[7px] text-[#F5D78E] font-bold">Q</span>
-                                            <Sparkles className="w-3 h-3 text-amber-400" />
-                                            <span className="leading-none mt-0.5">{usingFifty ? '..' : '50:50'}</span>
-                                        </button>
+                                {popup && (
+                                    <div
+                                        key={popup.id}
+                                        className={`bf-pop absolute inset-x-0 top-[20%] text-center font-serif font-black italic tracking-wide z-20 ${popupClass}`}
+                                    >
+                                        {popup.text}
+                                    </div>
+                                )}
+                            </div>
 
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (shieldCharges > 0) {
-                                                    setShieldFlash(true);
-                                                    scheduleVfx(() => setShieldFlash(false), 320);
-                                                    playSfx('shield');
-                                                    triggerPopup('SHIELD ARMED', 'shield');
-                                                }
-                                            }}
-                                            title="Auto-blocks your first missed hit (E)"
-                                            className={`w-10 h-9 rounded border flex flex-col items-center justify-center text-[8px] font-black relative transition ${shieldCharges > 0
-                                                ? 'bg-[#111E36] border-[#D8B878]/80 text-amber-200 hover:border-[#F5D78E] hover:brightness-110'
-                                                : 'bg-slate-900/70 border-slate-700 text-slate-500 opacity-45'
-                                                }`}
-                                        >
-                                            <span className="absolute top-0 left-0.5 text-[7px] text-[#F5D78E] font-bold">E</span>
-                                            <Shield className="w-3 h-3 text-amber-300" />
-                                            <span className="leading-none mt-0.5">x{shieldCharges}</span>
-                                        </button>
+                            {/* Bottom HUD Strip: Hearts, Combo, 50:50, Shield */}
+                            <div className="px-3 py-2 bg-[#07101F]/95 border-t border-[#D8B878]/45 flex items-center justify-between gap-2 shrink-0">
+                                <div className="flex items-center gap-2">
+                                    <div className="flex items-center gap-0.5" title="Hearts">
+                                        {[0, 1, 2].map((i) => (
+                                            <Heart
+                                                key={i}
+                                                className={`w-4 h-4 transition-all ${i < hearts
+                                                    ? 'text-rose-500 fill-rose-500 drop-shadow-[0_0_5px_rgba(244,63,94,0.8)]'
+                                                    : 'text-slate-600 scale-90'
+                                                    }`}
+                                            />
+                                        ))}
+                                    </div>
+
+                                    <div
+                                        className={`px-2 py-0.5 rounded border text-[10px] font-black tracking-wide leading-none flex items-center gap-1 ${isCritActive
+                                            ? 'bg-amber-500/25 border-amber-300 text-amber-200 shadow-[0_0_8px_rgba(251,191,36,0.45)]'
+                                            : 'bg-[#1D2433] border-[#D8B878]/65 text-[#F5D78E]'
+                                            }`}
+                                    >
+                                        {isCritActive && <Zap className="w-3 h-3 text-amber-300" />}
+                                        COMBO x{Math.max(1, combo)}
                                     </div>
                                 </div>
 
-                                {/* RIGHT COLUMN: Compact Question + Full-Width Wrapped Options */}
-                                <div className="flex-1 min-w-0 px-3 py-1.5 flex flex-col justify-center gap-1">
-                                    <div className="flex items-start justify-between gap-2">
-                                        <h3 className="text-[11px] sm:text-xs font-bold text-[#FAF6EE] leading-snug flex-1">
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        disabled={!isMcq || fiftyUsed || usingFifty || checkingAnswer || Boolean(currentFeedback) || knockedOut}
+                                        onClick={handleUseFiftyFifty}
+                                        title={isMcq ? 'Eliminate 2 wrong options once per battle (Q)' : 'MCQ only'}
+                                        className={`px-2.5 py-1 rounded border flex items-center gap-1 text-[10px] font-black transition relative ${isMcq && !fiftyUsed && !currentFeedback && !knockedOut
+                                            ? 'bg-[#111E36] border-[#D8B878]/80 text-[#FAF6EE] hover:border-[#F5D78E] hover:brightness-110'
+                                            : 'bg-slate-900/70 border-slate-700 text-slate-500 opacity-45 cursor-not-allowed'
+                                            }`}
+                                    >
+                                        <span className="text-[8px] text-[#F5D78E] font-bold">Q</span>
+                                        <Sparkles className="w-3 h-3 text-amber-400" />
+                                        <span>{usingFifty ? '..' : '50:50'}</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (shieldCharges > 0) {
+                                                setShieldFlash(true);
+                                                scheduleVfx(() => setShieldFlash(false), 320);
+                                                playSfx('shield');
+                                                triggerPopup('SHIELD ARMED', 'shield');
+                                            }
+                                        }}
+                                        title="Auto-blocks your first missed hit (E)"
+                                        className={`px-2.5 py-1 rounded border flex items-center gap-1 text-[10px] font-black relative transition ${shieldCharges > 0
+                                            ? 'bg-[#111E36] border-[#D8B878]/80 text-amber-200 hover:border-[#F5D78E] hover:brightness-110'
+                                            : 'bg-slate-900/70 border-slate-700 text-slate-500 opacity-45'
+                                            }`}
+                                    >
+                                        <span className="text-[8px] text-[#F5D78E] font-bold">E</span>
+                                        <Shield className="w-3 h-3 text-amber-300" />
+                                        <span>x{shieldCharges}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* RIGHT COLUMN: High-Readability Question & Stacked Options Panel */}
+                        <div className="lg:col-span-7 min-h-0 rounded-xl bg-[#0A1526]/95 border-2 border-[#D8B878]/80 p-4 md:p-5 shadow-2xl flex flex-col justify-between gap-3 overflow-y-auto game-scroll">
+                            <div className="space-y-3">
+                                {actionError && (
+                                    <div className="px-3 py-1.5 rounded-lg bg-rose-950/92 border border-rose-500/60 text-rose-200 text-xs font-bold flex items-center justify-between gap-2">
+                                        <span className="flex items-center gap-1.5 truncate">
+                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                            <span className="truncate">{actionError}</span>
+                                        </span>
+                                        {(allAnswered || (timerOn && seconds === 0)) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleFinishBattle(timerOn && seconds === 0)}
+                                                className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black shrink-0"
+                                            >
+                                                Retry Submit
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className="flex items-start justify-between gap-3">
+                                    <div className="space-y-1.5 flex-1 min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
                                             {redemptionMode && (
-                                                <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/70 text-[9px] font-black text-amber-200 uppercase align-middle">
+                                                <span className="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-300/70 text-[10px] font-black text-amber-200 uppercase">
                                                     Redemption
                                                 </span>
                                             )}
+                                            <span className="text-[11px] font-mono font-bold text-[#D8B878]">
+                                                {redemptionMode
+                                                    ? `Redemption ${redemptionCursor + 1} / ${Math.max(1, redemptionQueue.length)}`
+                                                    : `Question ${activeQuestionIndex + 1} / ${questions.length}`}
+                                            </span>
+                                        </div>
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-[#FAF6EE] leading-snug">
                                             {currentQ.question}
                                         </h3>
-                                        <span className="text-[10px] font-mono font-bold text-[#D8B878] shrink-0">
-                                            {redemptionMode
-                                                ? `R${redemptionCursor + 1}/${Math.max(1, redemptionQueue.length)}`
-                                                : `${activeQuestionIndex + 1}/${questions.length}`}
+                                    </div>
+                                </div>
+
+                                {currentDiagramSrc && (
+                                    <div className="rounded-xl bg-[#07101F] border border-[#D8B878]/50 p-2 flex items-center justify-center max-h-44">
+                                        <img
+                                            src={currentDiagramSrc}
+                                            alt="Material diagram"
+                                            className="max-h-40 w-auto object-contain rounded-lg"
+                                        />
+                                    </div>
+                                )}
+
+                                {showFullExplanation && currentFeedback?.explanation && (
+                                    <div className="rounded-lg bg-[#09152E] border border-[#D8B878]/65 px-3 py-2 text-xs text-[#FAF6EE] flex items-start justify-between gap-2">
+                                        <span className="leading-relaxed">{currentFeedback.explanation}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowFullExplanation(false)}
+                                            className="text-[10px] font-black text-[#D8B878] hover:underline shrink-0"
+                                        >
+                                            Hide
+                                        </button>
+                                    </div>
+                                )}
+
+                                {isMcq ? (
+                                    <div className="flex flex-col gap-2">
+                                        {currentQ.options.map((opt, idx) => {
+                                            const letter = String.fromCharCode(65 + idx);
+                                            const isEliminated = currentEliminated.includes(idx);
+                                            const chosenLetter = redemptionMode
+                                                ? (currentFeedback?.studentAnswer || '')
+                                                : (currentFeedback?.studentAnswer || userAnswers[currentQ.id] || '');
+                                            const isChosen = chosenLetter.toUpperCase() === letter;
+                                            const isRight = currentFeedback?.correctLetter === letter;
+
+                                            let btnStyle =
+                                                'bg-[#132238]/95 border-[#D8B878]/45 text-[#FAF6EE] hover:border-[#F5D78E] hover:bg-[#1B3152]';
+                                            if (isEliminated && !currentFeedback) {
+                                                btnStyle =
+                                                    'opacity-25 line-through cursor-not-allowed bg-slate-900/70 border-slate-800 text-slate-400';
+                                            } else if (currentFeedback) {
+                                                if (isRight) {
+                                                    btnStyle = 'bg-amber-500/25 border-[#F5D78E] text-amber-100 shadow-[0_0_12px_rgba(245,215,142,0.4)]';
+                                                } else if (isChosen) {
+                                                    btnStyle = 'bg-rose-900/80 border-rose-400 text-rose-100';
+                                                } else {
+                                                    btnStyle = 'bg-[#101C30]/55 border-slate-700/60 text-slate-400';
+                                                }
+                                            }
+
+                                            return (
+                                                <button
+                                                    key={`${currentFeedbackKey}-${idx}`}
+                                                    type="button"
+                                                    disabled={isEliminated || checkingAnswer || Boolean(currentFeedback) || knockedOut || stageTransitioning}
+                                                    onClick={() => submitLiveAnswer(letter)}
+                                                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg border text-left text-sm md:text-base font-medium transition ${btnStyle}`}
+                                                >
+                                                    <span className="w-6 h-6 rounded bg-[#09152E] border border-[#D8B878]/70 flex items-center justify-center text-xs font-black text-[#F5D78E] shrink-0">
+                                                        {letter}
+                                                    </span>
+                                                    <span className="leading-snug whitespace-normal break-words">{opt}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="text"
+                                            disabled={checkingAnswer || Boolean(currentFeedback) || knockedOut || stageTransitioning}
+                                            value={currentFeedback ? currentFeedback.studentAnswer : draftText}
+                                            onChange={(e) => setDraftText(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    if (currentFeedback) handleAdvance();
+                                                    else if (draftText.trim()) submitLiveAnswer(draftText.trim());
+                                                }
+                                            }}
+                                            placeholder="Type your answer and press Enter..."
+                                            className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#132238] border border-[#D8B878]/50 text-sm text-[#FAF6EE] placeholder:text-[#7F92B8] focus:outline-none focus:border-[#F5D78E] disabled:opacity-60"
+                                        />
+                                        {!currentFeedback && (
+                                            <button
+                                                type="button"
+                                                disabled={checkingAnswer || !draftText.trim() || knockedOut || stageTransitioning}
+                                                onClick={() => submitLiveAnswer(draftText.trim())}
+                                                className="px-4 py-2.5 rounded-lg bg-gradient-to-b from-amber-400 to-orange-500 text-[#09152E] text-sm font-black disabled:opacity-40"
+                                            >
+                                                {checkingAnswer ? '…' : 'Strike!'}
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {currentFeedback && (
+                                <div
+                                    className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-3 text-xs ${currentFeedback.isCorrect
+                                        ? 'bg-emerald-950/85 border-emerald-400/60 text-emerald-100'
+                                        : 'bg-rose-950/85 border-rose-400/60 text-rose-100'
+                                        }`}
+                                >
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                        {currentFeedback.isCorrect ? (
+                                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                                        ) : currentFeedback.shieldUsed ? (
+                                            <Shield className="w-4 h-4 text-sky-400 shrink-0" />
+                                        ) : (
+                                            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                                        )}
+                                        <span className="font-black shrink-0">
+                                            {currentFeedback.isCorrect
+                                                ? 'Hit!'
+                                                : currentFeedback.shieldUsed
+                                                    ? 'Blocked!'
+                                                    : 'Missed!'}
                                         </span>
+                                        {!currentFeedback.isCorrect && (
+                                            <span className="truncate text-[#FAF6EE]/90">
+                                                Correct: <strong>{currentFeedback.correctAnswer}</strong>
+                                            </span>
+                                        )}
+                                        {currentFeedback.explanation && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowFullExplanation((v) => !v)}
+                                                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#F5D78E] hover:underline shrink-0"
+                                            >
+                                                <HelpCircle className="w-3.5 h-3.5" />
+                                                Why?
+                                            </button>
+                                        )}
                                     </div>
 
-                                    {isMcq ? (
-                                        <div className="flex flex-col gap-1">
-                                            {currentQ.options.map((opt, idx) => {
-                                                const letter = String.fromCharCode(65 + idx);
-                                                const isEliminated = currentEliminated.includes(idx);
-                                                const chosenLetter = currentFeedback?.studentAnswer || userAnswers[currentQ.id] || '';
-                                                const isChosen = chosenLetter.toUpperCase() === letter;
-                                                const isRight = currentFeedback?.correctLetter === letter;
-
-                                                let btnStyle =
-                                                    'bg-[#132238]/95 border-[#D8B878]/45 text-[#FAF6EE] hover:border-[#F5D78E] hover:bg-[#1B3152]';
-                                                if (isEliminated && !currentFeedback) {
-                                                    btnStyle =
-                                                        'opacity-25 line-through cursor-not-allowed bg-slate-900/70 border-slate-800 text-slate-400';
-                                                } else if (currentFeedback) {
-                                                    if (isRight) {
-                                                        btnStyle = 'bg-amber-500/25 border-[#F5D78E] text-amber-100 shadow-[0_0_10px_rgba(245,215,142,0.4)]';
-                                                    } else if (isChosen) {
-                                                        btnStyle = 'bg-rose-900/80 border-rose-400 text-rose-100';
-                                                    } else {
-                                                        btnStyle = 'bg-[#101C30]/55 border-slate-700/60 text-slate-400';
-                                                    }
-                                                }
-
-                                                return (
-                                                    <button
-                                                        key={`${currentFeedbackKey}-${idx}`}
-                                                        type="button"
-                                                        disabled={isEliminated || checkingAnswer || Boolean(currentFeedback) || knockedOut || stageTransitioning}
-                                                        onClick={() => submitLiveAnswer(letter)}
-                                                        className={`w-full flex items-start gap-2 px-2.5 py-1 rounded border text-left text-[11px] font-medium transition ${btnStyle}`}
-                                                    >
-                                                        <span className="w-4 h-4 mt-0.5 rounded-sm bg-[#09152E] border border-[#D8B878]/65 flex items-center justify-center text-[9px] font-black text-[#F5D78E] shrink-0">
-                                                            {letter}
-                                                        </span>
-                                                        <span className="leading-tight whitespace-normal break-words">{opt}</span>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
+                                    {knockedOut ? (
+                                        <span className="text-[11px] font-black text-rose-300 animate-pulse shrink-0">
+                                            KO…
+                                        </span>
+                                    ) : stageTransitioning ? (
+                                        <span className="text-[11px] font-black text-amber-300 animate-pulse shrink-0">
+                                            Next Dragon…
+                                        </span>
                                     ) : (
-                                        <div className="flex gap-1.5">
-                                            <input
-                                                type="text"
-                                                disabled={checkingAnswer || Boolean(currentFeedback) || knockedOut || stageTransitioning}
-                                                value={currentFeedback ? currentFeedback.studentAnswer : draftText}
-                                                onChange={(e) => setDraftText(e.target.value)}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter') {
-                                                        if (currentFeedback) handleAdvance();
-                                                        else if (draftText.trim()) submitLiveAnswer(draftText.trim());
-                                                    }
-                                                }}
-                                                placeholder="Type your answer and press Enter..."
-                                                className="flex-1 px-2.5 py-1 rounded bg-[#132238] border border-[#D8B878]/50 text-[11px] text-[#FAF6EE] placeholder:text-[#7F92B8] focus:outline-none focus:border-[#F5D78E] disabled:opacity-60"
-                                            />
-                                            {!currentFeedback && (
-                                                <button
-                                                    type="button"
-                                                    disabled={checkingAnswer || !draftText.trim() || knockedOut || stageTransitioning}
-                                                    onClick={() => submitLiveAnswer(draftText.trim())}
-                                                    className="px-3 py-1 rounded bg-gradient-to-b from-amber-400 to-orange-500 text-[#09152E] text-[11px] font-black disabled:opacity-40"
-                                                >
-                                                    {checkingAnswer ? '…' : 'Strike!'}
-                                                </button>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {currentFeedback && (
-                                        <div
-                                            className={`rounded border px-2 py-1 flex items-center justify-between gap-2 text-[10px] ${currentFeedback.isCorrect
-                                                ? 'bg-emerald-950/85 border-emerald-400/60 text-emerald-100'
-                                                : 'bg-rose-950/85 border-rose-400/60 text-rose-100'
-                                                }`}
+                                        <button
+                                            type="button"
+                                            onClick={handleAdvance}
+                                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-xs font-black hover:brightness-105 shrink-0"
                                         >
-                                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                                {currentFeedback.isCorrect ? (
-                                                    <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                                                ) : currentFeedback.shieldUsed ? (
-                                                    <Shield className="w-3 h-3 text-sky-400 shrink-0" />
+                                            {stageHp === 0 && !redemptionMode ? (
+                                                isFinalStage ? (
+                                                    <>
+                                                        <Swords className="w-3.5 h-3.5" /> Finish
+                                                    </>
                                                 ) : (
-                                                    <XCircle className="w-3 h-3 text-rose-400 shrink-0" />
-                                                )}
-                                                <span className="font-black shrink-0">
-                                                    {currentFeedback.isCorrect
-                                                        ? 'Hit!'
-                                                        : currentFeedback.shieldUsed
-                                                            ? 'Blocked!'
-                                                            : 'Missed!'}
-                                                </span>
-                                                {!currentFeedback.isCorrect && (
-                                                    <span className="truncate text-[#FAF6EE]/90">
-                                                        Correct: <strong>{currentFeedback.correctAnswer}</strong>
-                                                    </span>
-                                                )}
-                                                {currentFeedback.explanation && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setShowFullExplanation((v) => !v)}
-                                                        className="inline-flex items-center gap-0.5 text-[9px] font-bold text-[#F5D78E] hover:underline shrink-0"
-                                                    >
-                                                        <HelpCircle className="w-2.5 h-2.5" />
-                                                        Why?
-                                                    </button>
-                                                )}
-                                            </div>
-
-                                            {knockedOut ? (
-                                                <span className="text-[9px] font-black text-rose-300 animate-pulse shrink-0">
-                                                    KO…
-                                                </span>
-                                            ) : stageTransitioning ? (
-                                                <span className="text-[9px] font-black text-amber-300 animate-pulse shrink-0">
-                                                    Next Dragon…
-                                                </span>
+                                                    <>
+                                                        Next Dragon <ChevronRight className="w-3.5 h-3.5" />
+                                                    </>
+                                                )
                                             ) : (
-                                                <button
-                                                    type="button"
-                                                    onClick={handleAdvance}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-gradient-to-b from-[#F5D78E] to-[#D8B878] text-[#09152E] text-[9px] font-black hover:brightness-105 shrink-0"
-                                                >
-                                                    {stageHp === 0 ? (
-                                                        isFinalStage ? (
-                                                            <>
-                                                                <Swords className="w-2.5 h-2.5" /> Finish
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                Next Dragon <ChevronRight className="w-2.5 h-2.5" />
-                                                            </>
-                                                        )
-                                                    ) : (
-                                                        <>
-                                                            {redemptionMode ? 'Redeem' : 'Next'} <ChevronRight className="w-2.5 h-2.5" />
-                                                        </>
-                                                    )}
-                                                </button>
+                                                <>
+                                                    {redemptionMode ? 'Redeem' : 'Next'} <ChevronRight className="w-3.5 h-3.5" />
+                                                </>
                                             )}
-                                        </div>
+                                        </button>
                                     )}
                                 </div>
-                            </div>
+                            )}
                         </div>
                     </div>
                 )}
 
                 {/* PHASE: SUBMITTING */}
                 {phase === 'submitting' && (
-                    <div className="relative z-10 p-4 flex justify-center shrink-0">
+                    <div className="relative z-10 flex-1 flex items-center justify-center">
                         <div className="rounded-xl bg-[#09152E]/92 backdrop-blur-md border border-[#D8B878]/50 px-6 py-3 text-center shadow-2xl">
                             <div className="text-xs font-black text-[#D8B878] animate-pulse">
                                 Saving battle record &amp; updating stars…
@@ -1398,8 +1547,15 @@ export default function BossFight({
 
                 {/* PHASE: RESULT */}
                 {phase === 'result' && lastResult && (
-                    <div className="relative z-10 px-3 pb-3 shrink-0 max-h-[82%] flex flex-col">
-                        <div className="max-w-2xl w-full mx-auto rounded-2xl bg-[#09152E]/92 backdrop-blur-md border-2 border-[#D8B878]/70 p-4 shadow-2xl flex flex-col gap-3 min-h-0 overflow-hidden">
+                    <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center">
+                        <div className="max-w-2xl w-full mx-auto rounded-2xl bg-[#09152E]/95 backdrop-blur-md border-2 border-[#D8B878]/70 p-4 shadow-2xl flex flex-col gap-3 max-h-full overflow-hidden">
+                            {actionError && (
+                                <div className="px-2.5 py-1 rounded-lg bg-rose-950/92 border border-rose-500/60 text-rose-200 text-[10px] font-bold flex items-center gap-1.5 shrink-0">
+                                    <AlertCircle className="w-3 h-3 shrink-0" />
+                                    <span>{actionError}</span>
+                                </div>
+                            )}
+
                             <div className="flex flex-wrap items-center gap-3 shrink-0">
                                 {rankInfo?.currentTier && <RankCrest tierName={rankInfo.currentTier.name} size="md" />}
                                 <div className="flex-1 min-w-[160px]">
@@ -1507,11 +1663,20 @@ export default function BossFight({
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => onRequestFreshQuestions?.()}
-                                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-gradient-to-b from-amber-400 to-orange-500 text-[#09152E] text-[11px] font-black hover:brightness-105"
+                                    disabled={generatingNext}
+                                    onClick={handleNextSameSetup}
+                                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-gradient-to-b from-amber-400 to-orange-500 text-[#09152E] text-[11px] font-black hover:brightness-105 disabled:opacity-60"
                                 >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    New AI Boss Fight
+                                    <RotateCcw className={`w-3.5 h-3.5 ${generatingNext ? 'animate-spin' : ''}`} />
+                                    {generatingNext ? 'Generating…' : 'Next Drill'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => (onRequestFreshQuestions ? onRequestFreshQuestions() : onNavigate?.('generator'))}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0D1F44] border border-[#D8B878]/35 text-[11px] font-bold hover:border-[#D8B878]"
+                                >
+                                    <Flame className="w-3.5 h-3.5 text-[#D8B878]" />
+                                    Change Subject
                                 </button>
                                 <button
                                     type="button"

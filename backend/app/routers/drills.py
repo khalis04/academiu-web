@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/drills", tags=["drills"])
 SESSION_COLS = (
     "session_id,user_id,season_id,subject_id,subtopic,format,file_names,timer_on,status,"
     "submitted_at,session_at,time_spent_seconds,correct_count,total_questions,score,"
-    "stars_earned,star_delta,streak_event,note"
+    "stars_earned,star_delta,streak_event,note,mode,purpose"
 )
 
 
@@ -55,7 +55,15 @@ def _normalize_format(value: str) -> str:
     raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "format must be MCQ or Fill-in-the-Blank")
 
 
+def _normalize_mode(value: str | None) -> str:
+    v = (value or "").strip().lower()
+    if v in ("boss", "raid", "boss_fight", "boss-fight", "dragon_raid", "dragon-raid"):
+        return "boss_fight"
+    return "classic"
+
+
 def drill_payload(row: dict, subject_name: str = "") -> dict:
+    mode = row.get("mode") or "classic"
     return {
         "id": row["session_id"],
         "date": row.get("submitted_at") or row.get("session_at"),
@@ -63,6 +71,8 @@ def drill_payload(row: dict, subject_name: str = "") -> dict:
         "subtopic": row.get("subtopic"),
         "fileName": row.get("file_names"),
         "format": row.get("format"),
+        "mode": mode,
+        "purpose": row.get("purpose") or ("boss" if mode == "boss_fight" else "practice"),
         "correct": row.get("correct_count"),
         "total": row.get("total_questions"),
         "score": row.get("score"),
@@ -100,12 +110,14 @@ def create_drill(
     files: Annotated[list[UploadFile] | None, File()] = None,
     subtopic: Annotated[str, Form()] = "",
     timer_on: Annotated[bool, Form(alias="timerOn")] = False,
+    mode: Annotated[str, Form()] = "classic",
     redo_drill_id: Annotated[str | None, Form(alias="redoDrillId")] = None,
     kept_previous_files: Annotated[str | None, Form(alias="keptPreviousFiles")] = None,
     user: Annotated[dict[str, Any], Depends(require_student)] = None,
 ) -> dict:
     db = get_db()
     fmt = _normalize_format(format)
+    normalized_mode = _normalize_mode(mode)
 
     subject = (
         db.table("subject")
@@ -189,11 +201,12 @@ def create_drill(
         "subject_id": subject_id,
         "subtopic": focus,
         "format": fmt,
+        "mode": normalized_mode,
         "file_names": ", ".join(material_map.keys()),
         "material_files": material_map,
         "timer_on": timer_on,
         "status": "in_progress",
-        "purpose": "practice",
+        "purpose": "boss" if normalized_mode == "boss_fight" else "practice",
         "session_at": datetime.now(timezone.utc).isoformat(),
     }).execute().data[0]
 
@@ -221,7 +234,7 @@ def create_drill(
             item["options"] = q["options"]
         out.append(item)
 
-    return {"drillId": session["session_id"], "questions": out}
+    return {"drillId": session["session_id"], "mode": normalized_mode, "questions": out}
 
 
 @router.post("/{drill_id}/answer")
@@ -461,7 +474,9 @@ def submit_drill(drill_id: UUID, body: DrillSubmit, user: Annotated[dict[str, An
         .data
     )
     for lr in locked_rows:
-        given_by_id[lr["question_id"]] = lr["student_answer"]
+        qid = lr["question_id"]
+        if not str(given_by_id.get(qid, "")).strip():
+            given_by_id[qid] = lr["student_answer"]
 
     attempts, review = [], []
     correct = 0
@@ -551,6 +566,7 @@ def submit_drill(drill_id: UUID, body: DrillSubmit, user: Annotated[dict[str, An
         "result": {
             "drillId": drill_id,
             "date": datetime.now(timezone.utc).isoformat(),
+            "mode": session.get("mode") or "classic",
             "score": scored["score"],
             "correct": correct,
             "total": total,

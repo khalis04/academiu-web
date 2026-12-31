@@ -23,6 +23,8 @@ export function mapSubject(subject) {
 }
 
 export function mapDrill(drill) {
+    const mode = drill.mode || 'classic';
+    const purpose = drill.purpose || (mode === 'boss_fight' ? 'boss' : 'practice');
     return {
         id: drill.id,
         date: formatDate(drill.date),
@@ -31,6 +33,9 @@ export function mapDrill(drill) {
         subtopic: drill.subtopic || '',
         fileName: drill.fileName || '',
         format: drill.format === 'FILL_BLANK' ? 'Fill-in-the-Blank' : 'MCQ',
+        mode,
+        purpose,
+        isBossFight: String(mode).toLowerCase() === 'boss_fight' || String(purpose).toLowerCase() === 'boss',
         correct: drill.correct ?? 0,
         total: drill.total ?? 0,
         score: drill.score ?? 0,
@@ -54,6 +59,7 @@ export function mapArchivedSeason(season) {
 
 // Submit result -> the result-screen shape QuestionGenerator already renders.
 export function mapDrillResult(result, context = {}) {
+    const mode = result.mode || context.mode || 'classic';
     return {
         id: result.drillId,
         date: formatDate(result.date),
@@ -62,6 +68,9 @@ export function mapDrillResult(result, context = {}) {
         subtopic: context.subtopic || '',
         fileName: context.fileName || '',
         format: context.format === 'FILL_BLANK' ? 'Fill-in-the-Blank' : 'MCQ',
+        mode,
+        purpose: mode === 'boss_fight' ? 'boss' : 'practice',
+        isBossFight: String(mode).toLowerCase() === 'boss_fight',
         correct: result.correct ?? 0,
         total: result.total ?? 0,
         score: result.score ?? 0,
