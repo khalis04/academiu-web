@@ -29,7 +29,7 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
 
     if (isGuest) {
         return (
-            <div className="game-fit items-center justify-center">
+            <div className="game-fit items-center justify-center max-lg:min-h-[60dvh]">
                 <div className="game-card-sys rounded-2xl p-6 max-w-md w-full text-center space-y-4">
                     <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
                         <Lock className="w-7 h-7" />
@@ -158,7 +158,7 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
                 </div>
             )}
 
-            <form onSubmit={handleSave} className="flex-1 min-h-0 flex flex-col gap-3">
+            <form onSubmit={handleSave} className="flex-1 min-h-0 flex flex-col gap-3 max-lg:flex-none">
                 <div className="game-fit-body grid grid-cols-1 lg:grid-cols-3 gap-3 content-start lg:content-stretch">
                     {/* USER CONTENT: Profile */}
                     <div className="game-card-user rounded-2xl p-5 space-y-4">
@@ -274,18 +274,18 @@ export default function SettingsTab({ user, isGuest = false, preferences, onPref
                     </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2.5 shrink-0">
+                <div className="flex items-center justify-end gap-2.5 shrink-0 max-md:flex-col-reverse max-md:items-stretch">
                     <button
                         type="button"
                         onClick={handleReset}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition max-md:w-full"
                     >
                         <RotateCcw className="w-3.5 h-3.5" /> Reset
                     </button>
                     <button
                         type="submit"
                         disabled={saving}
-                        className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed max-md:w-full"
                     >
                         <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save Changes'}
                     </button>

@@ -231,7 +231,6 @@ export default function DailyQuests({
         <section
             className="dq-scene"
             aria-label="Daily Quests"
-            style={{ height: 'calc(100dvh - 8.5rem)', overflow: 'hidden' }}
         >
             <div className="dq-circle-bg" />
 

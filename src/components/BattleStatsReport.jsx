@@ -236,8 +236,8 @@ export default function BattleStatsReport({
                     {/* Main 2-Column Body */}
                     <div className="game-fit-body grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0">
                         {/* LEFT (7 COLS): SUBJECT PERFORMANCE CHART + RANK SUMMARY BAR */}
-                        <div className="lg:col-span-7 game-card-sys rounded-2xl p-4 flex flex-col gap-3 min-h-0 overflow-hidden">
-                            <div className="flex items-center justify-between gap-2 shrink-0">
+                        <div className="lg:col-span-7 game-card-sys rounded-2xl p-4 flex flex-col gap-3 min-h-0 overflow-hidden max-lg:overflow-visible max-md:p-3">
+                            <div className="flex items-center justify-between gap-2 shrink-0 max-md:flex-wrap">
                                 <div className="flex items-center gap-2.5">
                                     <RankCrest tierName={rankInfo?.currentTier?.name || 'Warrior'} size="sm" />
                                     <div>
@@ -271,7 +271,7 @@ export default function BattleStatsReport({
                                 </div>
                             ) : (
                                 <>
-                                    <div className="flex-1 min-h-0 relative">
+                                    <div className="flex-1 min-h-0 relative max-lg:h-[260px] max-lg:flex-none max-md:h-[230px]">
                                         <Bar data={chartData} options={chartOptions} />
                                     </div>
 
@@ -294,7 +294,7 @@ export default function BattleStatsReport({
                         </div>
 
                         {/* RIGHT (5 COLS): DRILL RECORDS & WEAK RADAR WITH FILTER */}
-                        <div className="lg:col-span-5 game-card-user rounded-2xl p-4 flex flex-col gap-2.5 min-h-0 overflow-hidden">
+                        <div className="lg:col-span-5 game-card-user rounded-2xl p-4 flex flex-col gap-2.5 min-h-0 overflow-hidden max-lg:overflow-visible max-md:p-3">
                             <div className="flex items-center justify-between border-b border-slate-100/15 pb-2 shrink-0 gap-2">
                                 <span className="text-xs font-black uppercase tracking-wider text-[#D8B878]">
                                     Battle Records
@@ -424,7 +424,7 @@ export default function BattleStatsReport({
                     ) : (
                         <>
                             {/* Left (4 cols): Archived Season Selector */}
-                            <div className="lg:col-span-4 game-card-sys rounded-2xl p-3.5 flex flex-col gap-2 min-h-0 overflow-hidden">
+                            <div className="lg:col-span-4 game-card-sys rounded-2xl p-3.5 flex flex-col gap-2 min-h-0 overflow-hidden max-lg:overflow-visible">
                                 <span className="text-xs font-black uppercase tracking-wider text-slate-400 shrink-0">
                                     Past Semesters
                                 </span>
@@ -469,7 +469,7 @@ export default function BattleStatsReport({
                             </div>
 
                             {/* Right (8 cols): Selected Archive Details */}
-                            <div className="lg:col-span-8 game-card-user rounded-2xl p-4 flex flex-col gap-3 min-h-0 overflow-hidden">
+                            <div className="lg:col-span-8 game-card-user rounded-2xl p-4 flex flex-col gap-3 min-h-0 overflow-hidden max-lg:overflow-visible max-md:p-3">
                                 {selectedArchive && (
                                     <>
                                         <div className="flex items-center justify-between border-b border-slate-100/15 pb-3 shrink-0 flex-wrap gap-2">

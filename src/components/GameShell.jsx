@@ -101,7 +101,7 @@ export default function GameShell({
                     />
                 )}
 
-                <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <div className="flex-1 min-h-0 overflow-hidden flex flex-col max-lg:flex-none max-lg:overflow-visible">
                     {children}
                 </div>
             </main>

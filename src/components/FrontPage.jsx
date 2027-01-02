@@ -251,7 +251,7 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
     const tierNames = (cfg.tiers || []).map((tier) => tier.name);
 
     return (
-        <div className="h-dvh max-h-dvh overflow-hidden bg-[#09152E] text-[#FAF6EE] relative flex flex-col px-4 sm:px-6 lg:px-8 py-3 sm:py-4">
+        <div className="h-dvh max-h-dvh overflow-hidden max-md:max-h-none max-md:overflow-x-hidden max-md:overflow-y-auto bg-[#09152E] text-[#FAF6EE] relative flex flex-col px-4 sm:px-6 lg:px-8 py-3 sm:py-4">
             {/* Ambient Background Glows */}
             <div className="pointer-events-none fixed inset-0 overflow-hidden">
                 <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-[#1E3F8A]/35 blur-3xl" />
@@ -269,7 +269,7 @@ export default function FrontPage({ onEnterApp, systemConfig = DEFAULT_SYSTEM_CO
             )}
 
             {/* Main Fixed-Height Stage */}
-            <div className="relative z-10 flex-1 min-h-0 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center overflow-hidden">
+            <div className="relative z-10 flex-1 min-h-0 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center overflow-hidden max-md:flex-none max-md:overflow-visible">
                 {/* ============================================================
             LEFT SHOWCASE PANEL (7 COLS)
            ============================================================ */}

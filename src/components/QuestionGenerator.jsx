@@ -474,7 +474,7 @@ export default function QuestionGenerator({
 
     if (phase === 'loading') {
         return (
-            <div className="game-fit w-full h-full flex items-center justify-center p-6">
+            <div className="game-fit w-full h-full flex items-center justify-center p-6 max-lg:min-h-[60dvh]">
                 <div className="rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/40 px-8 py-7 text-center space-y-2 shadow-2xl">
                     <Sparkles className="w-8 h-8 mx-auto text-[#F5D78E] animate-pulse" />
                     <div className="text-sm font-black text-[#FAF6EE]">
@@ -493,7 +493,7 @@ export default function QuestionGenerator({
         const isLastQuestion = safeIndex >= questions.length - 1;
 
         return (
-            <div className="w-full max-w-4xl mx-auto p-4 space-y-4 max-h-[calc(100vh-5rem)] overflow-y-auto">
+            <div className="w-full max-w-4xl mx-auto p-4 space-y-4 max-h-[calc(100vh-5rem)] overflow-y-auto max-lg:max-h-none max-lg:overflow-visible max-md:p-3 max-md:space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/35 px-4 py-3">
                     <div>
                         <div className="text-xs font-black text-[#D8B878] uppercase tracking-wider">
@@ -510,7 +510,7 @@ export default function QuestionGenerator({
                 </div>
 
                 {q && (
-                    <div className="rounded-2xl bg-[#0D1F44]/85 border border-white/10 p-5 space-y-3">
+                    <div className="rounded-2xl bg-[#0D1F44]/85 border border-white/10 p-5 space-y-3 max-md:p-4">
                         <div className="text-sm sm:text-base font-bold text-[#FAF6EE] leading-relaxed">
                             Q{safeIndex + 1}. {q.question}
                         </div>
@@ -597,8 +597,8 @@ export default function QuestionGenerator({
     if (phase === 'result' && lastResult) {
         const passed = lastResult.score >= passTarget;
         return (
-            <div className="w-full max-w-3xl mx-auto p-4">
-                <div className="rounded-3xl bg-[#09152E]/95 border border-[#D8B878]/50 p-6 space-y-5 shadow-2xl">
+            <div className="w-full max-w-3xl mx-auto p-4 max-md:p-3">
+                <div className="rounded-3xl bg-[#09152E]/95 border border-[#D8B878]/50 p-6 space-y-5 shadow-2xl max-md:p-4 max-md:space-y-4">
                     {error && (
                         <div className="px-4 py-2.5 rounded-xl bg-rose-950/85 border border-rose-500/60 text-rose-200 text-xs font-bold flex items-center gap-2">
                             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -629,7 +629,7 @@ export default function QuestionGenerator({
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2 text-center">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                         <div className="p-2.5 rounded-xl bg-[#0D1F44] border border-[#D8B878]/25">
                             <div className="text-[10px] text-[#A9B8D6] uppercase font-bold">Correct</div>
                             <div className="text-base font-black font-mono text-[#FAF6EE]">{lastResult.correct}/{lastResult.total}</div>
@@ -712,7 +712,7 @@ export default function QuestionGenerator({
     return (
         <form
             onSubmit={(e) => handleStartDrill(e, submitMode)}
-            className="w-full max-w-[1160px] mx-auto px-4 py-3 flex flex-col gap-4"
+            className="w-full max-w-[1160px] mx-auto px-4 py-3 flex flex-col gap-4 max-md:px-2.5 max-md:py-2 max-md:gap-3"
         >
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -756,7 +756,7 @@ export default function QuestionGenerator({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="rounded-2xl bg-[#0D1F44]/85 border border-[#D8B878]/30 p-5 space-y-4">
+                <div className="rounded-2xl bg-[#0D1F44]/85 border border-[#D8B878]/30 p-5 space-y-4 max-md:p-4">
                     <div className="flex items-center gap-2 text-sm font-black text-[#FAF6EE]">
                         <span className="w-5 h-5 rounded-full bg-[#F5D78E] text-[#09152E] text-[11px] flex items-center justify-center">
                             1
@@ -874,7 +874,7 @@ export default function QuestionGenerator({
                     )}
                 </div>
 
-                <div className="rounded-2xl bg-[#0D1F44]/85 border border-[#D8B878]/30 p-5 flex flex-col gap-3">
+                <div className="rounded-2xl bg-[#0D1F44]/85 border border-[#D8B878]/30 p-5 flex flex-col gap-3 max-md:p-4">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 text-sm font-black text-[#FAF6EE]">
                             <span className="w-5 h-5 rounded-full bg-[#F5D78E] text-[#09152E] text-[11px] flex items-center justify-center">
@@ -972,7 +972,7 @@ export default function QuestionGenerator({
                 </div>
             </div>
 
-            <div className="rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-2xl bg-[#0D1F44]/90 border border-[#D8B878]/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 max-md:px-3">
                 <div className="text-xs text-[#A9B8D6]">
                     {isGuest
                         ? 'Sign in to start a live battle'
@@ -985,18 +985,18 @@ export default function QuestionGenerator({
                                     : `Ready to start Classic Match${activeSubject?.name ? ` (${activeSubject.name})` : ''}`}
                 </div>
 
-                <div className="flex items-center justify-end gap-2 shrink-0">
+                <div className="flex items-center justify-end gap-2 shrink-0 max-md:w-full max-md:flex-col-reverse max-md:items-stretch">
                     <button
                         type="button"
                         onClick={() => onNavigate?.('mode-select')}
-                        className="px-4 py-2 rounded-xl bg-[#09152E] hover:bg-[#132959] border border-[#D8B878]/35 text-[#FAF6EE] text-xs font-bold transition"
+                        className="px-4 py-2 rounded-xl bg-[#09152E] hover:bg-[#132959] border border-[#D8B878]/35 text-[#FAF6EE] text-xs font-bold transition max-md:w-full"
                     >
                         Change Mode
                     </button>
                     <button
                         type="submit"
                         disabled={!isReadyToStart || isGuest}
-                        className={`px-5 py-2 rounded-xl text-xs font-black transition inline-flex items-center gap-1.5 ${isReadyToStart && !isGuest
+                        className={`px-5 py-2 rounded-xl text-xs font-black transition inline-flex items-center justify-center gap-1.5 max-md:w-full ${isReadyToStart && !isGuest
                             ? isBossMode
                                 ? 'bg-gradient-to-b from-amber-400 to-orange-500 text-[#09152E] shadow-[0_0_16px_rgba(249,115,22,0.4)] hover:brightness-110 cursor-pointer'
                                 : 'bg-gradient-to-b from-[#E5C98F] to-[#D8B878] text-[#09152E] shadow hover:brightness-105 cursor-pointer'

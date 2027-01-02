@@ -340,6 +340,7 @@
     .dq-scene {
         height: auto;
         overflow: visible;
+        overflow-x: clip;
     }
 
     .dq-grid {
@@ -358,5 +359,25 @@
 
     .dq-rail-line {
         display: none;
+    }
+
+    .dq-chest-btn {
+        min-width: 0;
+        max-width: 100%;
+        justify-self: end;
+        gap: 0.2rem;
+        padding: 0.15rem 0.3rem;
+    }
+
+    .dq-chest-btn img {
+        width: 20px !important;
+        height: 16px !important;
+        max-width: 20px !important;
+    }
+
+    .dq-chest-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 0.62rem;
     }
 }

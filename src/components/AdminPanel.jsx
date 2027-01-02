@@ -567,14 +567,14 @@ export default function AdminPanel({
                     />
                 )}
 
-                <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <div className="flex-1 min-h-0 overflow-hidden flex flex-col max-lg:flex-none max-lg:overflow-visible">
                     {/* ============================================================
               TAB 1: TELEMETRY OVERVIEW
              ============================================================ */}
                     {activeTab === 'overview' && (
                         <div className="game-fit">
                             {/* Header */}
-                            <div className="flex items-center justify-between gap-2 shrink-0">
+                            <div className="flex items-center justify-between gap-2 shrink-0 max-md:flex-wrap">
                                 <div>
                                     <h1 className="text-lg md:text-xl font-black text-[#FAF6EE] tracking-tight">
                                         Arena Telemetry & Status
@@ -768,7 +768,7 @@ export default function AdminPanel({
                                             value={userSearch}
                                             onChange={(e) => setUserSearch(e.target.value)}
                                             placeholder="Search name, email, rank..."
-                                            className="pl-8 pr-3 py-1.5 rounded-xl bg-[#0D1F44] border border-white/15 focus:border-[#D8B878] text-xs text-[#FAF6EE] placeholder:text-slate-400 focus:outline-none w-52"
+                                            className="pl-8 pr-3 py-1.5 rounded-xl bg-[#0D1F44] border border-white/15 focus:border-[#D8B878] text-xs text-[#FAF6EE] placeholder:text-slate-400 focus:outline-none w-52 max-md:w-full"
                                         />
                                     </div>
 

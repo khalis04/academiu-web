@@ -361,3 +361,106 @@ body,
         border-bottom-color: #052b22;
     }
 }
+/* ==========================================================================
+   MOBILE / TABLET VIEWPORT FLOW (<=1023px) — desktop rules above stay intact
+   ========================================================================== */
+@media (max-width: 1023px) {
+    .game-main {
+        overflow-y: auto;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 1rem;
+    }
+
+    /* Modals rendered inside .game-main must stack above the HUD and dock */
+    .game-shell > .game-main {
+        z-index: 30;
+    }
+
+    /* Let pages grow naturally and scroll inside .game-main instead of clipping */
+    .game-main .game-fit {
+        height: auto;
+        min-height: 0;
+        flex: none;
+        overflow: visible;
+    }
+
+    .game-main .game-fit-body {
+        flex: none;
+        min-height: 0;
+        overflow: visible;
+    }
+
+    .game-main .min-h-screen {
+        min-height: 0 !important;
+    }
+
+    .game-shell .game-hud {
+        height: auto;
+        min-height: 58px;
+        padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    }
+
+    .game-shell .game-dock {
+        height: auto;
+        min-height: 60px;
+        padding-left: 0.4rem;
+        padding-right: 0.4rem;
+    }
+
+    .game-shell .game-dock-inner {
+        justify-content: flex-start;
+        max-width: none;
+        width: 100%;
+        gap: 0.25rem;
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+
+    .game-shell .game-dock-inner::-webkit-scrollbar {
+        display: none;
+    }
+
+    .game-shell .game-dock-btn {
+        flex: 0 0 auto;
+        min-width: 66px;
+        max-width: none;
+        padding: 0.35rem 0.4rem;
+    }
+
+    .game-shell .game-dock-btn:hover {
+        transform: none;
+    }
+
+    .game-shell .game-dock-btn.is-active {
+        transform: translateY(-1px);
+    }
+
+    .game-shell .game-dock-label {
+        max-width: none;
+        overflow: visible;
+        text-overflow: clip;
+        font-size: 10px;
+    }
+}
+
+@media (max-width: 767px) {
+    html {
+        -webkit-text-size-adjust: 100%;
+    }
+
+    /* Avoid iOS Safari auto-zoom when focusing form fields */
+    input,
+    select,
+    textarea {
+        font-size: 16px !important;
+    }
+
+    img {
+        max-width: 100%;
+    }
+}

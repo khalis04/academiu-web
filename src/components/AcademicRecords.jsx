@@ -86,8 +86,8 @@ export default function AcademicRecords({
 
     if (registeredSubjects.length === 0) {
         return (
-            <div className="game-fit items-center justify-center">
-                <div className="game-card-sys rounded-2xl p-8 max-w-md text-center space-y-4">
+            <div className="game-fit items-center justify-center max-lg:min-h-[60dvh]">
+                <div className="game-card-sys rounded-2xl p-8 max-w-md text-center space-y-4 max-md:p-6">
                     <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
                         <FolderPlus className="w-7 h-7" />
                     </div>
@@ -417,7 +417,7 @@ export default function AcademicRecords({
     // VIEW 2: MAIN VAULT GRID (No GPA)
     return (
         <div className="game-fit text-slate-800">
-            <div className="flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center justify-between gap-3 shrink-0 max-md:flex-wrap">
                 <div>
                     <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">Academic Records</h1>
                     <p className="text-xs text-slate-500">Subject vaults, saved drills, and weak topics</p>

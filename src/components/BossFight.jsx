@@ -973,8 +973,8 @@ export default function BossFight({
 
     if (!session || questions.length === 0) {
         return (
-            <div className="game-fit w-full h-full min-h-0 overflow-hidden">
-                <div className="relative flex-1 min-h-0 w-full h-full rounded-2xl overflow-hidden border border-[#D8B878]/35 bg-[#070B14] text-[#FAF6EE] flex items-center justify-center p-5">
+            <div className="game-fit w-full h-full min-h-0 overflow-hidden max-lg:min-h-[60dvh]">
+                <div className="relative flex-1 min-h-0 w-full h-full rounded-2xl overflow-hidden border border-[#D8B878]/35 bg-[#070B14] text-[#FAF6EE] flex items-center justify-center p-5 max-lg:flex-none max-lg:min-h-[60dvh] max-md:p-3">
                     <img
                         src={dragonImageSrc}
                         alt="Volcanic Dragon"
@@ -1022,11 +1022,11 @@ export default function BossFight({
                         : 'text-3xl md:text-4xl text-amber-200 drop-shadow-[0_4px_18px_rgba(245,158,11,0.9)]';
 
     return (
-        <div className="game-fit w-full h-full min-h-0 overflow-hidden flex flex-col">
+        <div className="game-fit w-full h-full min-h-0 overflow-hidden flex flex-col max-lg:flex-none max-lg:h-auto max-lg:overflow-visible">
             <style>{BOSS_STYLES}</style>
 
             <div
-                className={`relative flex-1 min-h-0 w-full h-full rounded-2xl overflow-hidden border flex flex-col gap-3 p-3 md:p-4 bg-[#081326] text-[#FAF6EE] select-none transition ${shakeArena ? 'bf-shake' : ''
+                className={`relative flex-1 min-h-0 w-full h-full rounded-2xl overflow-hidden border flex flex-col gap-3 p-3 md:p-4 bg-[#081326] text-[#FAF6EE] select-none transition max-lg:flex-none max-lg:h-auto max-lg:overflow-visible max-md:gap-2 max-md:p-2 ${shakeArena ? 'bf-shake' : ''
                     } ${isRagePhase
                         ? 'border-red-500/80 bf-rage'
                         : 'border-[#D8B878]/60 shadow-2xl'
@@ -1046,7 +1046,7 @@ export default function BossFight({
 
                 {/* TOP ORNATE GOLD BOSS HP BAR + STAGE GAUNTLET PIPS */}
                 <div className="relative z-10 w-full shrink-0">
-                    <div className="flex items-end justify-between gap-2 mb-1.5">
+                    <div className="flex items-end justify-between gap-2 mb-1.5 max-md:flex-wrap">
                         <div className="flex items-center gap-2 min-w-0 flex-wrap">
                             <span className="font-serif font-black tracking-wider text-base md:text-2xl uppercase text-[#FAF6EE] drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] leading-none">
                                 {currentStage.name}
@@ -1159,10 +1159,10 @@ export default function BossFight({
 
                 {/* PHASE: PLAYING — SIDE-BY-SIDE DRAGON ARENA (LEFT) + QUESTION PANEL (RIGHT) */}
                 {phase === 'playing' && currentQ && (
-                    <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+                    <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch max-lg:flex-none">
                         {/* LEFT COLUMN: Framed Dragon Viewport + Bottom HUD Bar */}
-                        <div className="lg:col-span-5 min-h-[220px] rounded-xl bg-[#070A10] border-2 border-[#D8B878]/75 overflow-hidden flex flex-col justify-between shadow-2xl">
-                            <div className="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center">
+                        <div className="lg:col-span-5 min-h-[220px] rounded-xl bg-[#070A10] border-2 border-[#D8B878]/75 overflow-hidden flex flex-col justify-between shadow-2xl max-lg:min-h-0">
+                            <div className="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center max-lg:h-[150px] max-lg:flex-none max-md:h-[120px]">
                                 <img
                                     src={currentStage.imageSrc}
                                     alt=""
@@ -1323,7 +1323,7 @@ export default function BossFight({
                         </div>
 
                         {/* RIGHT COLUMN: High-Readability Question & Stacked Options Panel */}
-                        <div className="lg:col-span-7 min-h-0 rounded-xl bg-[#0A1526]/95 border-2 border-[#D8B878]/80 p-4 md:p-5 shadow-2xl flex flex-col justify-between gap-3 overflow-y-auto game-scroll">
+                        <div className="lg:col-span-7 min-h-0 rounded-xl bg-[#0A1526]/95 border-2 border-[#D8B878]/80 p-4 md:p-5 shadow-2xl flex flex-col justify-between gap-3 overflow-y-auto game-scroll max-lg:flex-none max-lg:overflow-visible max-md:p-3">
                             <div className="space-y-3">
                                 {actionError && (
                                     <div className="px-3 py-1.5 rounded-lg bg-rose-950/92 border border-rose-500/60 text-rose-200 text-xs font-bold flex items-center justify-between gap-2">
@@ -1460,7 +1460,7 @@ export default function BossFight({
 
                             {currentFeedback && (
                                 <div
-                                    className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-3 text-xs ${currentFeedback.isCorrect
+                                    className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-3 text-xs max-md:flex-wrap ${currentFeedback.isCorrect
                                         ? 'bg-emerald-950/85 border-emerald-400/60 text-emerald-100'
                                         : 'bg-rose-950/85 border-rose-400/60 text-rose-100'
                                         }`}
@@ -1536,7 +1536,7 @@ export default function BossFight({
 
                 {/* PHASE: SUBMITTING */}
                 {phase === 'submitting' && (
-                    <div className="relative z-10 flex-1 flex items-center justify-center">
+                    <div className="relative z-10 flex-1 flex items-center justify-center max-lg:flex-none max-lg:py-10">
                         <div className="rounded-xl bg-[#09152E]/92 backdrop-blur-md border border-[#D8B878]/50 px-6 py-3 text-center shadow-2xl">
                             <div className="text-xs font-black text-[#D8B878] animate-pulse">
                                 Saving battle record &amp; updating stars…
@@ -1547,8 +1547,8 @@ export default function BossFight({
 
                 {/* PHASE: RESULT */}
                 {phase === 'result' && lastResult && (
-                    <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center">
-                        <div className="max-w-2xl w-full mx-auto rounded-2xl bg-[#09152E]/95 backdrop-blur-md border-2 border-[#D8B878]/70 p-4 shadow-2xl flex flex-col gap-3 max-h-full overflow-hidden">
+                    <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center max-lg:flex-none max-lg:items-stretch">
+                        <div className="max-w-2xl w-full mx-auto rounded-2xl bg-[#09152E]/95 backdrop-blur-md border-2 border-[#D8B878]/70 p-4 shadow-2xl flex flex-col gap-3 max-h-full overflow-hidden max-lg:max-h-none max-lg:overflow-visible max-md:p-3">
                             {actionError && (
                                 <div className="px-2.5 py-1 rounded-lg bg-rose-950/92 border border-rose-500/60 text-rose-200 text-[10px] font-bold flex items-center gap-1.5 shrink-0">
                                     <AlertCircle className="w-3 h-3 shrink-0" />
@@ -1589,7 +1589,7 @@ export default function BossFight({
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-5 gap-2 text-center shrink-0">
+                            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 text-center shrink-0">
                                 <div className="p-2 rounded-xl bg-[#0D1F44] border border-[#D8B878]/25">
                                     <div className="text-[9px] uppercase font-bold text-[#A9B8D6]">Correct</div>
                                     <div className="text-sm md:text-base font-black font-mono">
@@ -1619,7 +1619,7 @@ export default function BossFight({
                             </div>
 
                             {showReview && review.length > 0 && (
-                                <div className="flex-1 min-h-0 max-h-36 overflow-y-auto game-scroll space-y-1.5 pr-1">
+                                <div className="flex-1 min-h-0 max-h-36 overflow-y-auto game-scroll space-y-1.5 pr-1 max-lg:flex-none max-lg:max-h-64">
                                     {review.map((item, idx) => (
                                         <div
                                             key={item.questionId}

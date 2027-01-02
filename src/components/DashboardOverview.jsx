@@ -110,9 +110,9 @@ export default function DashboardOverview({
           ROW 1 (12 COLS): PLAYER PROFILE & SEASON HEADER FRAME
          ============================================================ */}
             <div
-                className={`relative z-10 ${frameClass} px-3.5 py-2 flex items-center justify-between gap-3 shrink-0`}
+                className={`relative z-10 ${frameClass} px-3.5 py-2 flex items-center justify-between gap-3 shrink-0 max-md:flex-wrap max-md:gap-2`}
             >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-3 min-w-0 max-md:flex-1">
                     <div className="w-9 h-9 rounded-lg bg-[#07122B] border border-[#D8B878]/70 flex items-center justify-center shrink-0">
                         <User className="w-5 h-5 text-[#F5D78E]" />
                     </div>
@@ -127,7 +127,7 @@ export default function DashboardOverview({
                         </span>
 
                         {currentSeason && !editingSeason ? (
-                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1E3F8A] border border-[#D8B878]/80 shadow-sm">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1E3F8A] border border-[#D8B878]/80 shadow-sm max-w-full min-w-0 shrink-0">
                                 <Calendar className="w-3 h-3 text-[#F5D78E] shrink-0" />
                                 <span className="text-[11px] font-extrabold text-[#FAF6EE] truncate">
                                     {currentSeason.name}
@@ -199,7 +199,7 @@ export default function DashboardOverview({
                 </div>
 
                 {/* Right: Trophy Stars + Settings */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 max-md:ml-auto">
                     <button
                         type="button"
                         onClick={() => setShowLadderModal(true)}
@@ -227,9 +227,9 @@ export default function DashboardOverview({
             {/* ============================================================
           ROW 2 (3 + 6 + 3 COLS): SIDE FRAMES + OPEN FRAMELESS CENTER CREST
          ============================================================ */}
-            <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5 overflow-hidden">
+            <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5 overflow-hidden max-lg:flex-none max-lg:overflow-visible">
                 {/* ---------- LEFT COLUMN (3 COLS): RANK PROGRESS + QUICK ACCESS ---------- */}
-                <div className="lg:col-span-3 flex flex-col gap-2.5 min-h-0 overflow-hidden">
+                <div className="lg:col-span-3 flex flex-col gap-2.5 min-h-0 overflow-hidden max-lg:overflow-visible">
                     {/* Frame A: Next Rank Progress */}
                     <div className={`${frameClass} flex-1 min-h-0 flex flex-col justify-between`}>
                         <div className={frameHeaderClass}>
@@ -388,7 +388,7 @@ export default function DashboardOverview({
                 </div>
 
                 {/* ---------- RIGHT COLUMN (3 COLS): WEAK TOPICS + SEASON COMMANDS ---------- */}
-                <div className="lg:col-span-3 flex flex-col gap-2.5 min-h-0 overflow-hidden">
+                <div className="lg:col-span-3 flex flex-col gap-2.5 min-h-0 overflow-hidden max-lg:overflow-visible">
                     {/* Frame C: Weak Topics (Topic Names Only, Zero Scroll) */}
                     <div className={`${frameClass} flex-1 min-h-0 flex flex-col justify-between`}>
                         <div className={frameHeaderClass}>
@@ -587,7 +587,7 @@ export default function DashboardOverview({
                     onClick={() => setShowLadderModal(false)}
                 >
                     <div
-                        className="w-full max-w-md rounded-2xl bg-[#0D1F44] border-2 border-[#D8B878]/70 shadow-2xl overflow-hidden"
+                        className="w-full max-w-md rounded-2xl bg-[#0D1F44] border-2 border-[#D8B878]/70 shadow-2xl overflow-hidden max-md:max-h-[90dvh] max-md:overflow-y-auto"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="px-4 py-3 bg-[#09152E] border-b border-[#D8B878]/35 flex items-center justify-between">
@@ -607,7 +607,7 @@ export default function DashboardOverview({
                             </button>
                         </div>
 
-                        <div className="p-3.5 space-y-2 max-h-[70dvh] overflow-y-auto game-scroll">
+                        <div className="p-3.5 space-y-2 max-h-[70dvh] overflow-y-auto game-scroll max-md:max-h-none">
                             {allTiers.map((tier) => {
                                 const isCurrent = currentTierName === tier.name;
                                 const isUnlocked = currentStars >= tier.min;

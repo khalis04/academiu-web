@@ -43,9 +43,9 @@ export default function SeasonSetupModal({
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09152E]/95 backdrop-blur-md">
-            <div className="w-full max-w-lg rounded-3xl bg-[#152C5B] border border-[#D8B878]/50 shadow-2xl overflow-hidden text-[#FAF6EE]">
+            <div className="w-full max-w-lg rounded-3xl bg-[#152C5B] border border-[#D8B878]/50 shadow-2xl overflow-hidden text-[#FAF6EE] max-md:max-h-[92dvh] max-md:overflow-y-auto">
                 {/* Top Bar */}
-                <div className="px-6 py-4 bg-[#0D1F44] border-b border-[#D8B878]/30 flex items-center justify-between">
+                <div className="px-6 py-4 bg-[#0D1F44] border-b border-[#D8B878]/30 flex items-center justify-between max-md:px-4 max-md:py-3">
                     <div className="flex items-center gap-3">
                         {isOnboarding ? (
                             <div className="bg-[#FFFDF9] px-2.5 py-1 rounded-xl">
@@ -70,7 +70,7 @@ export default function SeasonSetupModal({
                     )}
                 </div>
 
-                <form onSubmit={handleSubmit} className="p-6 space-y-5">
+                <form onSubmit={handleSubmit} className="p-6 space-y-5 max-md:p-4 max-md:space-y-4">
                     {/* Description Box */}
                     <div className="space-y-2">
                         <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#D8B878] bg-[#D8B878]/10 border border-[#D8B878]/30 px-2.5 py-1 rounded-full">

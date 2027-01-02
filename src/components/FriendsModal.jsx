@@ -150,9 +150,9 @@ export default function FriendsModal({ isOpen, onClose, onFriendsChanged }) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050b18]/80 backdrop-blur-sm p-4">
-            <div className="w-full max-w-xl rounded-3xl bg-[#0D1F44] border border-[#D8B878]/40 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="w-full max-w-xl rounded-3xl bg-[#0D1F44] border border-[#D8B878]/40 shadow-2xl overflow-hidden flex flex-col max-h-[88vh] max-md:max-h-[90dvh]">
                 {/* Modal Header */}
-                <div className="flex items-center justify-between px-6 py-4 border-b border-[#D8B878]/20 bg-[#09152E]/60">
+                <div className="flex items-center justify-between px-6 py-4 border-b border-[#D8B878]/20 bg-[#09152E]/60 max-md:px-4 max-md:py-3">
                     <div className="flex items-center gap-2.5">
                         <Users className="w-5 h-5 text-[#D8B878]" />
                         <h2 className="text-lg font-black text-[#FAF6EE]">Add & Manage Friends</h2>
@@ -166,7 +166,7 @@ export default function FriendsModal({ isOpen, onClose, onFriendsChanged }) {
                 </div>
 
                 {/* Scrollable Body */}
-                <div className="p-6 overflow-y-auto space-y-6">
+                <div className="p-6 overflow-y-auto space-y-6 max-md:p-4 max-md:space-y-4">
                     {/* Your Friend Code Banner */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[#09152E] border border-[#D8B878]/30">
                         <div>

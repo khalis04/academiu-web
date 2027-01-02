@@ -31,7 +31,7 @@ export default function RankUpModal({ rankUpData, onClose }) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/90 backdrop-blur-md p-6">
-            <div className="relative w-full max-w-md bg-slate-800/90 border border-slate-700 rounded-3xl p-8 text-center shadow-2xl overflow-hidden">
+            <div className="relative w-full max-w-md bg-slate-800/90 border border-slate-700 rounded-3xl p-8 text-center shadow-2xl overflow-hidden max-md:p-5 max-md:max-h-[92dvh] max-md:overflow-y-auto">
                 {/* Ambient Glow Behind Crest */}
                 <div
                     className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-56 h-56 rounded-full blur-3xl transition-all duration-700 pointer-events-none ${stage === 'promoted' ? 'bg-amber-500/30 scale-125' : 'bg-blue-500/20 scale-90'

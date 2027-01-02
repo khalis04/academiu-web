@@ -56,7 +56,7 @@ export default function ArenaModeSelect({
 
     return (
         <div className="game-fit w-full h-full min-h-0 overflow-hidden flex flex-col justify-center">
-            <div className="w-full max-w-[1160px] mx-auto px-4 py-3 flex flex-col items-center gap-4">
+            <div className="w-full max-w-[1160px] mx-auto px-4 py-3 flex flex-col items-center gap-4 max-md:gap-3 max-md:px-2 max-md:py-1">
                 {/* Centered Header */}
                 <div className="text-center space-y-1">
                     <div className="text-[11px] font-bold uppercase tracking-[0.26em] text-[#D8B878]">

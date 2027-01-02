@@ -178,7 +178,7 @@ export default function Registration({
     };
 
     return (
-        <div className="game-fit text-[#FAF6EE] max-h-[calc(100vh-96px)] overflow-y-auto pr-1 pb-24">
+        <div className="game-fit text-[#FAF6EE] max-h-[calc(100vh-96px)] overflow-y-auto pr-1 pb-24 max-lg:max-h-none max-lg:overflow-visible max-lg:pb-4">
             <div className="max-w-6xl mx-auto">
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 shrink-0">
@@ -218,7 +218,7 @@ export default function Registration({
                         <form
                             onSubmit={handleSubmit}
                             noValidate
-                            className="rounded-2xl bg-[#10244D]/90 border border-[#D8B878]/35 p-5 shadow-xl flex flex-col gap-4"
+                            className="rounded-2xl bg-[#10244D]/90 border border-[#D8B878]/35 p-5 shadow-xl flex flex-col gap-4 max-md:p-4"
                         >
                             <div className="flex items-start gap-3">
                                 <div className="w-11 h-11 rounded-xl bg-[#09152E]/85 border border-[#D8B878]/30 flex items-center justify-center shrink-0">
@@ -301,7 +301,7 @@ export default function Registration({
                     </div>
 
                     {/* RIGHT COLUMN (8 cols): Bookshelf Carousel Display */}
-                    <div className="lg:col-span-8 rounded-2xl bg-[#10244D]/90 border border-[#D8B878]/35 p-5 sm:p-6 shadow-xl min-h-[360px] flex flex-col justify-between relative">
+                    <div className="lg:col-span-8 rounded-2xl bg-[#10244D]/90 border border-[#D8B878]/35 p-5 sm:p-6 shadow-xl min-h-[360px] flex flex-col justify-between relative max-md:p-3 max-md:min-h-0">
                         <div>
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
                                 <div className="flex items-center gap-2">

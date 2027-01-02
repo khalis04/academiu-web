@@ -74,7 +74,7 @@ function PodiumColumn({ player, place, isCurrentUser, cosmetic }) {
 
             {/* RankCrest Framed with Equipped Cosmetic Border */}
             <div
-                className={`relative p-2.5 rounded-2xl bg-[#09152E]/90 border-2 flex items-center justify-center transition-all ${cosmetic.borderClass}`}
+                className={`relative p-2.5 max-md:p-2 rounded-2xl bg-[#09152E]/90 border-2 flex items-center justify-center transition-all ${cosmetic.borderClass}`}
             >
                 <RankCrest tierName={player.rank_tier || 'Warrior'} size="md" />
                 <span
@@ -259,12 +259,12 @@ export default function LeaderboardTab({
     }, [me, data.leaderboard]);
 
     return (
-        <div className="max-h-[calc(100vh-96px)] overflow-y-auto pr-1 pb-32">
+        <div className="max-h-[calc(100vh-96px)] overflow-y-auto pr-1 pb-32 max-lg:max-h-none max-lg:overflow-visible max-lg:pb-6">
             <div className="max-w-6xl mx-auto flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
                 {/* Left Vertical Pennant Banner ("YOUR RANK") */}
                 <aside className="w-full lg:w-52 shrink-0">
                     <div
-                        className="relative bg-gradient-to-b from-[#1e3a78] via-[#132959] to-[#0d1f46] border-x border-t border-[#D8B878]/35 shadow-2xl pt-6 pb-10 px-5 flex flex-col items-center text-center"
+                        className="relative bg-gradient-to-b from-[#1e3a78] via-[#132959] to-[#0d1f46] border-x border-t border-[#D8B878]/35 shadow-2xl pt-6 pb-10 px-5 flex flex-col items-center text-center max-md:pt-4 max-md:pb-7 max-md:px-4"
                         style={{
                             clipPath: 'polygon(0 0, 100% 0, 100% 92%, 50% 100%, 0 92%)',
                         }}
@@ -273,7 +273,7 @@ export default function LeaderboardTab({
 
                         {/* Avatar Circle with Equipped Cosmetic Border */}
                         <div
-                            className={`w-16 h-16 rounded-full bg-[#09152E] border-2 flex items-center justify-center text-lg font-black text-[#FAF6EE] shadow-inner ${myActiveCosmetic.borderClass}`}
+                            className={`w-16 h-16 rounded-full bg-[#09152E] border-2 flex items-center justify-center text-lg font-black text-[#FAF6EE] shadow-inner max-md:w-12 max-md:h-12 max-md:text-base ${myActiveCosmetic.borderClass}`}
                         >
                             {me ? getInitials(me.username) : isGuest ? 'GU' : '--'}
                         </div>
@@ -293,7 +293,7 @@ export default function LeaderboardTab({
                             {me?.rank_tier || 'Warrior'}
                         </p>
 
-                        <div className="w-full h-px bg-[#D8B878]/20 my-4" />
+                        <div className="w-full h-px bg-[#D8B878]/20 my-4 max-md:my-2.5" />
 
                         <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#A9B8D6]">
                             YOUR RANK
@@ -302,7 +302,7 @@ export default function LeaderboardTab({
                             {me ? `#${me.position}` : '--'}
                         </p>
 
-                        <div className="w-full grid grid-cols-2 gap-2 mt-5 pt-4 border-t border-[#D8B878]/15">
+                        <div className="w-full grid grid-cols-2 gap-2 mt-5 pt-4 border-t border-[#D8B878]/15 max-md:mt-3 max-md:pt-3">
                             <div>
                                 <div className="flex items-center justify-center gap-1 text-[#D8B878] font-black text-sm">
                                     <Star className="w-3.5 h-3.5 fill-[#D8B878]" />
@@ -459,7 +459,7 @@ export default function LeaderboardTab({
                     ) : (
                         <>
                             {/* Top 3 RankCrest & Pedestal Podium (2nd - 1st - 3rd) */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 items-end gap-4 mb-6">
+                            <div className="grid grid-cols-3 items-end gap-2 sm:gap-4 mb-6">
                                 <div className="order-2 md:order-1">
                                     <PodiumColumn
                                         player={topThree[1]}
@@ -515,12 +515,12 @@ export default function LeaderboardTab({
                                         return (
                                             <div
                                                 key={player.user_id}
-                                                className={`flex items-center justify-between gap-4 px-5 py-3 rounded-2xl bg-[#0D1F44]/90 border transition ${isMe
+                                                className={`flex items-center justify-between gap-4 px-5 py-3 rounded-2xl bg-[#0D1F44]/90 border transition max-md:gap-2 max-md:px-3 max-md:py-2.5 ${isMe
                                                     ? 'border-[#D8B878] bg-[#D8B878]/10'
                                                     : 'border-[#D8B878]/20 hover:border-[#D8B878]/45'
                                                     }`}
                                             >
-                                                <div className="flex items-center gap-3.5 min-w-0">
+                                                <div className="flex items-center gap-3.5 min-w-0 max-md:gap-2">
                                                     <span className="font-black text-[#FAF6EE] text-sm w-8 shrink-0">
                                                         #{player.position}
                                                     </span>
@@ -547,7 +547,7 @@ export default function LeaderboardTab({
                                                     </div>
                                                 </div>
 
-                                                <div className="flex items-center gap-4 shrink-0">
+                                                <div className="flex items-center gap-4 shrink-0 max-md:gap-2">
                                                     <span className="text-xs font-semibold text-[#A9B8D6] hidden sm:inline">
                                                         Win streak {player.current_streak ?? 0}
                                                     </span>
@@ -583,7 +583,7 @@ export default function LeaderboardTab({
                     onClick={() => setShowTitlesModal(false)}
                 >
                     <div
-                        className="w-full max-w-lg rounded-2xl bg-[#0D1F44] border-2 border-[#D8B878]/70 shadow-2xl overflow-hidden"
+                        className="w-full max-w-lg rounded-2xl bg-[#0D1F44] border-2 border-[#D8B878]/70 shadow-2xl overflow-hidden max-md:flex max-md:flex-col max-md:max-h-[90dvh]"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="px-5 py-3.5 bg-[#09152E] border-b border-[#D8B878]/35 flex items-center justify-between">
@@ -603,7 +603,7 @@ export default function LeaderboardTab({
                             </button>
                         </div>
 
-                        <div className="p-4 space-y-2.5 max-h-[70dvh] overflow-y-auto game-scroll">
+                        <div className="p-4 space-y-2.5 max-h-[70dvh] overflow-y-auto game-scroll max-md:flex-1 max-md:min-h-0 max-md:max-h-none">
                             {COSMETIC_REWARDS.map((item) => {
                                 const isUnlocked = unlockedCosmetics.some((u) => u.id === item.id);
                                 const isEquipped = myActiveCosmetic.id === item.id;
@@ -611,7 +611,7 @@ export default function LeaderboardTab({
                                 return (
                                     <div
                                         key={item.id}
-                                        className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 transition ${isEquipped
+                                        className={`p-3.5 max-md:p-3 rounded-xl border flex items-center justify-between gap-3 transition ${isEquipped
                                             ? 'bg-[#1E3F8A]/65 border-[#F5D78E]'
                                             : isUnlocked
                                                 ? 'bg-[#09152E]/90 border-[#D8B878]/30'
