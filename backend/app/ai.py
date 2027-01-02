@@ -213,7 +213,12 @@ def _questions_prompt(material: str, subject: str, subtopic: str, fmt: str, coun
 
 def generate_questions(material: str, subject: str, subtopic: str, fmt: str, count: int) -> list[dict]:
     data = _parse_json(_ask(_questions_prompt(material, subject, subtopic, fmt, count)))
-    parsed = GeneratedQuestions.model_validate(data)
+    if isinstance(data, list):
+        data = {"questions": data}
+    try:
+        parsed = GeneratedQuestions.model_validate(data)
+    except ValueError:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Question generation returned invalid data")
     return [q.model_dump() for q in parsed.questions]
 
 

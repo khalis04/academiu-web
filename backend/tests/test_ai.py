@@ -93,3 +93,25 @@ def test_empty_text_tries_next_model(monkeypatch):
         ai._ask("p")
     assert exc.value.status_code == 503
     assert models.calls[0] == "m"
+
+
+QUESTION = {
+    "question": "2 + 2?",
+    "options": ["1", "2", "3", "4"],
+    "correct_answer": "D",
+    "explanation": "Basic addition.",
+    "skill_tested": "calculation",
+}
+
+
+def test_generate_questions_accepts_bare_list(monkeypatch):
+    run_ask(monkeypatch, text='[{"question": "2 + 2?", "options": ["1", "2", "3", "4"], "correctAnswer": "D", "explanation": "Basic addition.", "skillTested": "calculation"}]')
+    out = ai.generate_questions("material", "Math", "Addition", "MCQ", 1)
+    assert out == [QUESTION]
+
+
+def test_generate_questions_rejects_malformed_shape_with_502(monkeypatch):
+    run_ask(monkeypatch, text='[{"question": "2 + 2?"}]')
+    with pytest.raises(HTTPException) as exc:
+        ai.generate_questions("material", "Math", "Addition", "MCQ", 1)
+    assert exc.value.status_code == 502
